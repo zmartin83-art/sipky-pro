@@ -11,7 +11,8 @@ import Training from './Training';
 import {
   LayoutDashboard, Users, Trophy, Target, BarChart3, Settings,
   LogOut, Plus, Search, CalendarDays, MapPin, Pencil,
-  X, Menu, Shield, UserRound, CheckCircle2, Copy, ExternalLink
+  X, Menu, Shield, UserRound, CheckCircle2, Copy, ExternalLink,
+  UserPlus, UserMinus, Clock, Check
 } from 'lucide-react';
 
 const NAV = [
@@ -41,11 +42,21 @@ const emptyTournament = {
   status: 'planned',
   event_date: '',
   start_time: '',
+  registration_opens_at: '',
+  registration_closes_at: '',
   max_players: 32,
   entry_fee: 0,
   location: '',
   board_count: 8,
 };
+
+function toDateTimeLocal(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+  return local.toISOString().slice(0, 16);
+}
 
 function App() {
   const params = new URLSearchParams(window.location.search);
@@ -67,9 +78,11 @@ function App() {
   const [role, setRole] = useState('viewer');
   const [players, setPlayers] = useState([]);
   const [tournaments, setTournaments] = useState([]);
+  const [registrations, setRegistrations] = useState([]);
   const [search, setSearch] = useState('');
   const [playerName, setPlayerName] = useState('');
   const [playerNickname, setPlayerNickname] = useState('');
+  const [playerEmail, setPlayerEmail] = useState('');
   const [tournamentFilter, setTournamentFilter] = useState('all');
   const [showTournamentForm, setShowTournamentForm] = useState(false);
   const [editingTournament, setEditingTournament] = useState(null);
@@ -77,6 +90,8 @@ function App() {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
+  const [registrationBusy, setRegistrationBusy] = useState(null);
+  const [linkingPlayer, setLinkingPlayer] = useState(null);
 
   const [matchPlayer1, setMatchPlayer1] = useState('');
   const [matchPlayer2, setMatchPlayer2] = useState('');
@@ -87,8 +102,8 @@ function App() {
   const [publicLinkLoading, setPublicLinkLoading] = useState(false);
   const [startingMatch, setStartingMatch] = useState(false);
 
-  const canManagePlayers = role === 'admin';
-  const canManageTournaments = role === 'admin';
+  const canManagePlayers = role === 'admin' || role === 'owner';
+  const canManageTournaments = role === 'admin' || role === 'owner';
 
   useEffect(() => {
     if (!supabase) {
@@ -114,6 +129,7 @@ function App() {
       setClub(null);
       setPlayers([]);
       setTournaments([]);
+      setRegistrations([]);
       setRole('viewer');
       return;
     }
@@ -177,6 +193,7 @@ function App() {
       setClub(null);
       setPlayers([]);
       setTournaments([]);
+      setRegistrations([]);
       setRole('viewer');
       setMessage('Tento účet zatiaľ nemá priradený klub.');
       setLoading(false);
@@ -194,6 +211,7 @@ function App() {
       loadTournaments(data.club_id),
     ]);
 
+    await loadRegistrations(data.club_id);
     setLoading(false);
   }
 
@@ -202,12 +220,15 @@ function App() {
 
     const { data, error } = await supabase
       .from('players')
-      .select('id, club_id, name, nickname, active')
+      .select('id, club_id, name, nickname, active, user_id')
       .eq('club_id', clubId)
       .order('name');
 
-    if (error) setMessage('Chyba pri načítaní hráčov: ' + error.message);
-    else setPlayers(data || []);
+    if (error) {
+      setMessage('Chyba pri načítaní hráčov: ' + error.message);
+    } else {
+      setPlayers(data || []);
+    }
   }
 
   async function loadTournaments(clubId = club?.id) {
@@ -219,8 +240,53 @@ function App() {
       .eq('club_id', clubId)
       .order('event_date', { ascending: true });
 
-    if (error) setMessage('Chyba pri načítaní turnajov: ' + error.message);
-    else setTournaments(data || []);
+    if (error) {
+      setMessage('Chyba pri načítaní turnajov: ' + error.message);
+    } else {
+      setTournaments(data || []);
+    }
+  }
+
+  async function loadRegistrations(clubId = club?.id) {
+    if (!clubId) return;
+
+    const { data: tournamentRows, error: tournamentError } = await supabase
+      .from('tournaments')
+      .select('id')
+      .eq('club_id', clubId);
+
+    if (tournamentError) {
+      setMessage('Nepodarilo sa načítať turnaje pre registrácie: ' + tournamentError.message);
+      return;
+    }
+
+    const ids = (tournamentRows || []).map(t => t.id);
+
+    if (!ids.length) {
+      setRegistrations([]);
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from('tournament_registrations')
+      .select('id, tournament_id, player_id, status, registered_at, players(id, name, nickname, user_id)')
+      .in('tournament_id', ids)
+      .order('registered_at', { ascending: true });
+
+    if (error) {
+      setMessage('Nepodarilo sa načítať prihlášky: ' + error.message);
+      return;
+    }
+
+    setRegistrations(data || []);
+  }
+
+  async function refreshTournamentData() {
+    await Promise.all([
+      loadTournaments(),
+      loadRegistrations(),
+      loadPlayers(),
+    ]);
   }
 
   async function handleAuth(event) {
@@ -255,21 +321,68 @@ function App() {
     event.preventDefault();
     if (!canManagePlayers || !playerName.trim() || !club) return;
 
-    const { error } = await supabase.from('players').insert({
-      club_id: club.id,
-      name: playerName.trim(),
-      nickname: playerNickname.trim() || null,
-      active: true,
-    });
+    const { data, error } = await supabase
+      .from('players')
+      .insert({
+        club_id: club.id,
+        name: playerName.trim(),
+        nickname: playerNickname.trim() || null,
+        active: true,
+      })
+      .select('id')
+      .single();
 
     if (error) {
       setMessage('Hráča sa nepodarilo pridať: ' + error.message);
+      return;
+    }
+
+    let linkMessage = '';
+
+    if (playerEmail.trim()) {
+      const { error: linkError } = await supabase.rpc('sp_link_player_account', {
+        p_player_id: data.id,
+        p_email: playerEmail.trim(),
+      });
+
+      if (linkError) {
+        linkMessage = ' Hráč bol pridaný, ale účet sa nepodarilo prepojiť: ' + linkError.message;
+      } else {
+        linkMessage = ' Účet hráča bol úspešne prepojený.';
+      }
+    }
+
+    setPlayerName('');
+    setPlayerNickname('');
+    setPlayerEmail('');
+    setMessage('Hráč bol úspešne pridaný.' + linkMessage);
+    await loadPlayers();
+  }
+
+  async function linkPlayerAccount(player) {
+    if (!canManagePlayers) return;
+
+    const playerEmailAddress = window.prompt(
+      `Zadaj prihlasovací e-mail účtu Šípky Pro pre hráča ${player.name}:`
+    );
+
+    if (!playerEmailAddress?.trim()) return;
+
+    setLinkingPlayer(player.id);
+
+    const { error } = await supabase.rpc('sp_link_player_account', {
+      p_player_id: player.id,
+      p_email: playerEmailAddress.trim(),
+    });
+
+    if (error) {
+      setMessage('Účet sa nepodarilo prepojiť: ' + error.message);
     } else {
-      setPlayerName('');
-      setPlayerNickname('');
-      setMessage('Hráč bol úspešne pridaný.');
+      setMessage(`Účet bol úspešne prepojený s hráčom ${player.name}.`);
       await loadPlayers();
     }
+
+    setLinkingPlayer(null);
   }
 
   async function togglePlayer(player) {
@@ -280,8 +393,11 @@ function App() {
       .update({ active: !player.active })
       .eq('id', player.id);
 
-    if (error) setMessage(error.message);
-    else await loadPlayers();
+    if (error) {
+      setMessage(error.message);
+    } else {
+      await loadPlayers();
+    }
   }
 
   function openNewTournament() {
@@ -302,6 +418,8 @@ function App() {
       status: item.status || 'planned',
       event_date: item.event_date || '',
       start_time: item.start_time?.slice(0, 5) || '',
+      registration_opens_at: toDateTimeLocal(item.registration_opens_at),
+      registration_closes_at: toDateTimeLocal(item.registration_closes_at),
       max_players: item.max_players ?? 32,
       entry_fee: item.entry_fee ?? 0,
       location: item.location || '',
@@ -327,6 +445,12 @@ function App() {
       board_count: Number(tournamentForm.board_count || 8),
       event_date: tournamentForm.event_date || null,
       start_time: tournamentForm.start_time || null,
+      registration_opens_at: tournamentForm.registration_opens_at
+        ? new Date(tournamentForm.registration_opens_at).toISOString()
+        : null,
+      registration_closes_at: tournamentForm.registration_closes_at
+        ? new Date(tournamentForm.registration_closes_at).toISOString()
+        : null,
     };
 
     const result = editingTournament
@@ -340,10 +464,94 @@ function App() {
       setShowTournamentForm(false);
       setEditingTournament(null);
       setTournamentForm(emptyTournament);
-      await loadTournaments();
+      await refreshTournamentData();
     }
 
     setBusy(false);
+  }
+
+  function getTournamentRegistrations(tournamentId) {
+    return registrations.filter(
+      r => r.tournament_id === tournamentId && r.status === 'registered'
+    );
+  }
+
+  function getTournamentWaitlist(tournamentId) {
+    return registrations.filter(
+      r => r.tournament_id === tournamentId && r.status === 'waitlist'
+    );
+  }
+
+  function getMyRegistration(tournamentId) {
+    return registrations.find(
+      r =>
+        r.tournament_id === tournamentId &&
+        r.players?.user_id === session?.user?.id &&
+        ['registered', 'waitlist'].includes(r.status)
+    );
+  }
+
+  async function registerForTournament(tournament) {
+    if (!session?.user?.id) {
+      setMessage('Na prihlásenie na turnaj sa musíš prihlásiť do Šípky Pro.');
+      return;
+    }
+
+    const linkedPlayer = players.find(
+      p => p.user_id === session.user.id && p.active
+    );
+
+    if (!linkedPlayer) {
+      setMessage('Tvoj účet zatiaľ nie je prepojený s aktívnym hráčskym profilom v tomto klube. Kontaktuj administrátora klubu.');
+      return;
+    }
+
+    setRegistrationBusy(tournament.id);
+
+    const { data, error } = await supabase.rpc('sp_register_for_tournament', {
+      p_tournament_id: tournament.id,
+    });
+
+    if (error) {
+      setMessage('Prihlásenie sa nepodarilo: ' + error.message);
+    } else {
+      const result = Array.isArray(data) ? data[0] : data;
+      setMessage(
+        result?.message ||
+        (result?.status === 'waitlist'
+          ? 'Turnaj je plný. Bol si zaradený na čakaciu listinu.'
+          : 'Na turnaj si úspešne prihlásený.')
+      );
+      await loadRegistrations();
+    }
+
+    setRegistrationBusy(null);
+  }
+
+  async function cancelTournamentRegistration(tournament) {
+    if (!session?.user?.id) return;
+
+    const confirmed = window.confirm(
+      `Naozaj sa chceš odhlásiť z turnaja ${tournament.name}?`
+    );
+
+    if (!confirmed) return;
+
+    setRegistrationBusy(tournament.id);
+
+    const { data, error } = await supabase.rpc('sp_cancel_tournament_registration', {
+      p_tournament_id: tournament.id,
+    });
+
+    if (error) {
+      setMessage('Odhlásenie sa nepodarilo: ' + error.message);
+    } else {
+      const result = Array.isArray(data) ? data[0] : data;
+      setMessage(result?.message || 'Z turnaja si bol odhlásený.');
+      await loadRegistrations();
+    }
+
+    setRegistrationBusy(null);
   }
 
   async function createPublicLink(matchId) {
@@ -596,8 +804,6 @@ function App() {
 
   const activePlayers = players.filter(p => p.active);
 
-  // Samostatný tabletový režim.
-  // Otvor aplikáciu s adresou: tvoja-adresa/?tablet=1
   if (tabletMode) {
     return (
       <TabletMode
@@ -740,6 +946,12 @@ function App() {
                     value={playerNickname}
                     onChange={e => setPlayerNickname(e.target.value)}
                   />
+                  <input
+                    type="email"
+                    placeholder="E-mail účtu Šípky Pro (nepovinné)"
+                    value={playerEmail}
+                    onChange={e => setPlayerEmail(e.target.value)}
+                  />
                   <button className="sp-primary">
                     <Plus size={17} /> Pridať hráča
                   </button>
@@ -765,14 +977,29 @@ function App() {
                     <div className="sp-player-info">
                       <strong>{p.name}</strong>
                       <small>{p.nickname || 'Bez prezývky'}</small>
+                      <small className={p.user_id ? 'sp-linked' : 'sp-unlinked'}>
+                        {p.user_id ? 'Účet Šípky Pro prepojený' : 'Účet nie je prepojený'}
+                      </small>
                     </div>
                     <span className={p.active ? 'sp-active' : 'sp-inactive'}>
                       {p.active ? 'Aktívny' : 'Neaktívny'}
                     </span>
                     {canManagePlayers && (
-                      <button className="sp-icon-btn" onClick={() => togglePlayer(p)}>
-                        {p.active ? 'Deaktivovať' : 'Aktivovať'}
-                      </button>
+                      <div className="sp-player-actions">
+                        {!p.user_id && (
+                          <button
+                            className="sp-outline"
+                            disabled={linkingPlayer === p.id}
+                            onClick={() => linkPlayerAccount(p)}
+                          >
+                            <UserPlus size={14} />
+                            {linkingPlayer === p.id ? 'Prepájam…' : 'Prepojiť účet'}
+                          </button>
+                        )}
+                        <button className="sp-icon-btn" onClick={() => togglePlayer(p)}>
+                          {p.active ? 'Deaktivovať' : 'Aktivovať'}
+                        </button>
+                      </div>
                     )}
                   </div>
                 ))}
@@ -787,7 +1014,7 @@ function App() {
                 <div>
                   <span className="sp-kicker">ŠÍPKY PRO / SÚŤAŽE</span>
                   <h1>Turnaje</h1>
-                  <p>Prehľad a správa všetkých klubových turnajov</p>
+                  <p>Prehľad, registrácia a správa klubových turnajov.</p>
                 </div>
                 {canManageTournaments && (
                   <button className="sp-primary" onClick={openNewTournament}>
@@ -826,33 +1053,157 @@ function App() {
               </div>
 
               <div className="sp-tournament-list">
-                {filteredTournaments.map(t => (
-                  <article className="sp-tournament-card" key={t.id}>
-                    <div className="sp-tournament-card-top">
-                      <span className={`sp-status ${t.status}`}>{statusLabel(t.status)}</span>
-                      <span className="sp-game">{t.game_type || '501'}</span>
-                    </div>
+                {filteredTournaments.map(t => {
+                  const confirmed = getTournamentRegistrations(t.id);
+                  const waiting = getTournamentWaitlist(t.id);
+                  const myRegistration = getMyRegistration(t.id);
+                  const linkedPlayer = players.find(
+                    p => p.user_id === session.user.id && p.active
+                  );
+                  const full = t.max_players != null && confirmed.length >= Number(t.max_players);
+                  const isOpen = t.status === 'planned';
+                  const isBusy = registrationBusy === t.id;
 
-                    <h2>{t.name}</h2>
-                    <p className="sp-format">{formatLabel(t.format)}</p>
+                  return (
+                    <article className="sp-tournament-card" key={t.id}>
+                      <div className="sp-tournament-card-top">
+                        <span className={`sp-status ${t.status}`}>{statusLabel(t.status)}</span>
+                        <span className="sp-game">{t.game_type || '501'}</span>
+                      </div>
 
-                    <div className="sp-tournament-meta">
-                      <span><CalendarDays size={15} /> {t.event_date || 'Dátum neurčený'} {t.start_time?.slice(0, 5) || ''}</span>
-                      <span><MapPin size={15} /> {t.location || 'Miesto neurčené'}</span>
-                      <span><Users size={15} /> {t.max_players || 'Bez limitu'} hráčov</span>
-                      <span><Target size={15} /> {t.board_count} terčov</span>
-                    </div>
+                      <h2>{t.name}</h2>
+                      <p className="sp-format">{formatLabel(t.format)}</p>
 
-                    <div className="sp-tournament-card-bottom">
-                      <span>Štartovné: <strong>{Number(t.entry_fee || 0).toFixed(2)} €</strong></span>
-                      {canManageTournaments && (
-                        <button className="sp-outline" onClick={() => openEditTournament(t)}>
-                          <Pencil size={15} /> Upraviť
-                        </button>
+                      <div className="sp-tournament-meta">
+                        <span><CalendarDays size={15} /> {t.event_date || 'Dátum neurčený'} {t.start_time?.slice(0, 5) || ''}</span>
+                        <span><MapPin size={15} /> {t.location || 'Miesto neurčené'}</span>
+                        <span><Users size={15} /> {t.max_players || 'Bez limitu'} hráčov</span>
+                        <span><Target size={15} /> {t.board_count} terčov</span>
+                      </div>
+
+                      <div className="sp-registration-summary">
+                        <div>
+                          <strong>{confirmed.length}</strong>
+                          <span>Prihlásení</span>
+                        </div>
+                        <div>
+                          <strong>{waiting.length}</strong>
+                          <span>Čakacia listina</span>
+                        </div>
+                        <div>
+                          <strong>
+                            {t.max_players == null
+                              ? '∞'
+                              : Math.max(0, Number(t.max_players) - confirmed.length)}
+                          </strong>
+                          <span>Voľné miesta</span>
+                        </div>
+                      </div>
+
+                      {(t.registration_opens_at || t.registration_closes_at) && (
+                        <div className="sp-registration-dates">
+                          <Clock size={14} />
+                          <span>
+                            Registrácia:
+                            {' '}
+                            {t.registration_opens_at
+                              ? new Date(t.registration_opens_at).toLocaleString('sk-SK')
+                              : 'hneď'}
+                            {' – '}
+                            {t.registration_closes_at
+                              ? new Date(t.registration_closes_at).toLocaleString('sk-SK')
+                              : 'bez termínu ukončenia'}
+                          </span>
+                        </div>
                       )}
-                    </div>
-                  </article>
-                ))}
+
+                      <div className="sp-tournament-card-bottom">
+                        <span>Štartovné: <strong>{Number(t.entry_fee || 0).toFixed(2)} €</strong></span>
+                        {canManageTournaments && (
+                          <button className="sp-outline" onClick={() => openEditTournament(t)}>
+                            <Pencil size={15} /> Upraviť
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="sp-registration-actions">
+                        {!myRegistration && isOpen && (
+                          <button
+                            className="sp-primary sp-register-button"
+                            disabled={isBusy || !linkedPlayer}
+                            onClick={() => registerForTournament(t)}
+                          >
+                            <UserPlus size={17} />
+                            {isBusy
+                              ? 'Spracúvam…'
+                              : !linkedPlayer
+                                ? 'Najskôr prepoj hráčsky účet'
+                                : full
+                                  ? 'Prihlásiť sa na čakaciu listinu'
+                                  : 'Prihlásiť sa na turnaj'}
+                          </button>
+                        )}
+
+                        {myRegistration && (
+                          <div className="sp-my-registration">
+                            <span className={myRegistration.status === 'waitlist' ? 'sp-waiting-badge' : 'sp-registered-badge'}>
+                              {myRegistration.status === 'waitlist'
+                                ? 'Si na čakacej listine'
+                                : 'Si prihlásený na turnaj'}
+                            </span>
+                            <button
+                              className="sp-outline"
+                              disabled={isBusy}
+                              onClick={() => cancelTournamentRegistration(t)}
+                            >
+                              <UserMinus size={15} />
+                              {isBusy ? 'Spracúvam…' : 'Odhlásiť sa'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="sp-registered-list">
+                        <details>
+                          <summary>
+                            <Users size={15} />
+                            Prihlásení hráči ({confirmed.length})
+                          </summary>
+                          {confirmed.length ? (
+                            <ol>
+                              {confirmed.map((r, index) => (
+                                <li key={r.id}>
+                                  <span>{index + 1}. {r.players?.name || 'Hráč'}</span>
+                                  {r.players?.nickname && <small>{r.players.nickname}</small>}
+                                </li>
+                              ))}
+                            </ol>
+                          ) : (
+                            <p className="sp-empty-small">Zatiaľ nie je prihlásený žiadny hráč.</p>
+                          )}
+                        </details>
+
+                        {waiting.length > 0 && (
+                          <details>
+                            <summary>
+                              <Clock size={15} />
+                              Čakacia listina ({waiting.length})
+                            </summary>
+                            <ol>
+                              {waiting.map((r, index) => (
+                                <li key={r.id}>
+                                  <span>{index + 1}. {r.players?.name || 'Hráč'}</span>
+                                  {r.players?.nickname && <small>{r.players.nickname}</small>}
+                                </li>
+                              ))}
+                            </ol>
+                          </details>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+
                 {!filteredTournaments.length && (
                   <div className="sp-empty-panel">V tejto kategórii zatiaľ nie sú žiadne turnaje.</div>
                 )}
@@ -1057,12 +1408,12 @@ function App() {
               </label>
 
               <label>
-                Dátum
+                Dátum turnaja
                 <input type="date" value={tournamentForm.event_date} onChange={e => setTournamentForm({ ...tournamentForm, event_date: e.target.value })} />
               </label>
 
               <label>
-                Čas
+                Čas začiatku
                 <input type="time" value={tournamentForm.start_time} onChange={e => setTournamentForm({ ...tournamentForm, start_time: e.target.value })} />
               </label>
 
@@ -1079,6 +1430,35 @@ function App() {
               <label>
                 Počet terčov
                 <input type="number" min="1" value={tournamentForm.board_count} onChange={e => setTournamentForm({ ...tournamentForm, board_count: e.target.value })} />
+              </label>
+            </div>
+
+            <div className="sp-registration-form">
+              <h3>Registrácia hráčov</h3>
+              <p>Nastav, odkedy a dokedy sa môžu hráči prihlasovať.</p>
+
+              <label>
+                Začiatok registrácie
+                <input
+                  type="datetime-local"
+                  value={tournamentForm.registration_opens_at}
+                  onChange={e => setTournamentForm({
+                    ...tournamentForm,
+                    registration_opens_at: e.target.value,
+                  })}
+                />
+              </label>
+
+              <label>
+                Koniec registrácie
+                <input
+                  type="datetime-local"
+                  value={tournamentForm.registration_closes_at}
+                  onChange={e => setTournamentForm({
+                    ...tournamentForm,
+                    registration_closes_at: e.target.value,
+                  })}
+                />
               </label>
             </div>
 
@@ -1420,7 +1800,7 @@ function App() {
         }
         .sp-list-row span { margin-left:auto; color:var(--gold); font-size:12px; }
         .sp-add-form { display:flex; gap:10px; margin:20px 0; }
-        .sp-add-form input { flex:1; }
+        .sp-add-form input { flex:1; min-width:0; }
         .sp-player-row { min-height:65px; }
         .sp-avatar {
           width:38px;
@@ -1431,11 +1811,15 @@ function App() {
           display:grid;
           place-items:center;
           font-weight:900;
+          flex-shrink:0;
         }
-        .sp-player-info { display:grid; gap:4px; flex:1; }
+        .sp-player-info { display:grid; gap:4px; flex:1; min-width:0; }
         .sp-player-info small { color:var(--muted); }
         .sp-active { color:#61dba4; font-size:11px; }
         .sp-inactive { color:#f28b91; font-size:11px; }
+        .sp-linked { color:#61dba4!important; font-size:10px; }
+        .sp-unlinked { color:#e7b86c!important; font-size:10px; }
+        .sp-player-actions { display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
         .sp-icon-btn { border:0; background:transparent; color:var(--gold2); padding:7px; }
         .sp-empty { color:var(--muted); text-align:center; padding:35px; }
         .sp-empty-panel {
@@ -1445,6 +1829,119 @@ function App() {
           grid-column:1/-1;
           border:1px dashed rgba(217,180,92,.25);
           border-radius:14px;
+        }
+        .sp-registration-summary {
+          display:grid;
+          grid-template-columns:repeat(3,1fr);
+          gap:8px;
+          margin-top:18px;
+          padding:13px 8px;
+          border:1px solid var(--line);
+          background:#0e1a2c;
+          border-radius:12px;
+        }
+        .sp-registration-summary div {
+          display:grid;
+          gap:5px;
+          text-align:center;
+        }
+        .sp-registration-summary strong {
+          color:var(--gold2);
+          font-size:22px;
+        }
+        .sp-registration-summary span {
+          color:var(--muted);
+          font-size:10px;
+        }
+        .sp-registration-dates {
+          display:flex;
+          gap:8px;
+          align-items:flex-start;
+          color:var(--muted);
+          font-size:10px;
+          line-height:1.5;
+          margin-top:12px;
+        }
+        .sp-registration-dates svg { color:var(--gold); flex-shrink:0; }
+        .sp-registration-actions { margin-top:14px; }
+        .sp-register-button { width:100%; }
+        .sp-my-registration {
+          display:flex;
+          justify-content:space-between;
+          align-items:center;
+          flex-wrap:wrap;
+          gap:10px;
+        }
+        .sp-registered-badge,.sp-waiting-badge {
+          display:inline-flex;
+          align-items:center;
+          gap:6px;
+          border-radius:20px;
+          padding:8px 11px;
+          font-size:11px;
+          font-weight:800;
+        }
+        .sp-registered-badge {
+          color:#70e0b0;
+          background:#123d32;
+        }
+        .sp-waiting-badge {
+          color:#ffcf83;
+          background:#49371c;
+        }
+        .sp-registered-list {
+          margin-top:15px;
+          border-top:1px solid var(--line);
+        }
+        .sp-registered-list details { padding:12px 0 0; }
+        .sp-registered-list summary {
+          display:flex;
+          align-items:center;
+          gap:8px;
+          cursor:pointer;
+          color:var(--gold2);
+          font-size:12px;
+          font-weight:750;
+          list-style:none;
+        }
+        .sp-registered-list summary::-webkit-details-marker { display:none; }
+        .sp-registered-list ol {
+          padding-left:25px;
+          margin:12px 0 0;
+          color:#dce5f2;
+          font-size:12px;
+        }
+        .sp-registered-list li {
+          padding:7px 0;
+          border-bottom:1px solid var(--line);
+        }
+        .sp-registered-list li small {
+          display:block;
+          color:var(--muted);
+          margin-top:3px;
+        }
+        .sp-empty-small {
+          color:var(--muted);
+          font-size:11px;
+          padding:8px 0;
+        }
+        .sp-registration-form {
+          display:grid;
+          gap:13px;
+          padding:15px;
+          border:1px solid rgba(217,180,92,.2);
+          border-radius:12px;
+          background:#0d192b;
+        }
+        .sp-registration-form h3 {
+          margin:0;
+          color:var(--gold2);
+          font-size:15px;
+        }
+        .sp-registration-form p {
+          color:var(--muted);
+          font-size:11px;
+          margin:-7px 0 0;
         }
         .sp-public-link {
           display:flex;
@@ -1599,6 +2096,10 @@ function App() {
           .sp-public-link { flex-direction:column; align-items:stretch; }
           .sp-link-actions { flex-direction:column; }
           .sp-link-actions>* { justify-content:center; }
+          .sp-player-row { flex-wrap:wrap; }
+          .sp-player-info { min-width:130px; }
+          .sp-player-actions { width:100%; }
+          .sp-my-registration { align-items:flex-start; flex-direction:column; }
         }
       `}</style>
     </div>
