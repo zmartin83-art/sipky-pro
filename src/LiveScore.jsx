@@ -1,4 +1,3 @@
-JSX
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from './supabase';
@@ -30,13 +29,17 @@ export default function LiveScore({
   const [finished, setFinished] = useState(false);
   const [matchCompleted, setMatchCompleted] = useState(false);
 
-  const names = [player1, player2];
-  const activeName = names[currentPlayer];
-  const remainingDarts = Math.max(0, MAX_DARTS - dartsUsed[currentPlayer]);
-
-  const mountedRef = useRef(true);
+  const mountedRef = useRef(false);
   const finishingRef = useRef(false);
   const historyRef = useRef([]);
+  const loadSequenceRef = useRef(0);
+
+  const names = [player1, player2];
+  const activeName = names[currentPlayer] || 'Hráč';
+  const remainingDarts = Math.max(
+    0,
+    MAX_DARTS - Number(dartsUsed[currentPlayer] || 0)
+  );
 
   useEffect(() => {
     historyRef.current = history;
@@ -49,11 +52,13 @@ export default function LiveScore({
       );
 
       const darts = visits.reduce(
-        (sum, item) => sum + Number(item.darts || 0), 0
+        (sum, item) => sum + Number(item.darts || 0),
+        0
       );
 
       const points = visits.reduce(
-        (sum, item) => sum + (item.bust ? 0 : Number(item.scored || 0)), 0
+        (sum, item) => sum + (item.bust ? 0 : Number(item.scored || 0)),
+        0
       );
 
       return darts ? ((points / darts) * 3).toFixed(2) : '0.00';
@@ -61,16 +66,19 @@ export default function LiveScore({
   }, [history]);
 
   function getValue(data, ...keys) {
+    if (!data || typeof data !== 'object') return undefined;
+
     for (const key of keys) {
-      if (data?.[key] !== undefined && data?.[key] !== null) {
+      if (data[key] !== undefined && data[key] !== null) {
         return data[key];
       }
     }
+
     return undefined;
   }
 
   function applyDatabaseState(data) {
-    if (!data) return;
+    if (!data || typeof data !== 'object') return;
 
     const remaining1 = getValue(data, 'remaining1', 'live_remaining1');
     const remaining2 = getValue(data, 'remaining2', 'live_remaining2');
@@ -92,8 +100,14 @@ export default function LiveScore({
       'live_current_player'
     );
 
-    if (slot !== undefined && [0, 1, 2].includes(Number(slot))) {
-      setCurrentPlayer(Number(slot) === 2 ? 1 : 0);
+    if (slot !== undefined) {
+      const numericSlot = Number(slot);
+
+      if (numericSlot === 2) {
+        setCurrentPlayer(1);
+      } else if (numericSlot === 1 || numericSlot === 0) {
+        setCurrentPlayer(0);
+      }
     }
 
     const darts1 = getValue(data, 'darts1', 'live_darts1');
@@ -119,24 +133,32 @@ export default function LiveScore({
     }
 
     const bull = getValue(data, 'bull_off_history');
+
     if (Array.isArray(bull)) {
       setBullHistory(bull);
     }
 
-    const status = getValue(data, 'live_status');
-    if (status === 'finished') {
+    if (getValue(data, 'live_status') === 'finished') {
       setMatchCompleted(true);
+    } else {
+      setMatchCompleted(false);
     }
   }
 
   async function loadMatch(showLoading = false) {
     if (!matchId) {
-      setMessage('Chýba ID zápasu.');
-      setLoading(false);
+      if (mountedRef.current) {
+        setMessage('Chýba ID zápasu.');
+        setLoading(false);
+      }
       return;
     }
 
-    if (showLoading) setLoading(true);
+    const requestId = ++loadSequenceRef.current;
+
+    if (showLoading && mountedRef.current) {
+      setLoading(true);
+    }
 
     try {
       const { data, error } = await supabase.rpc(
@@ -145,7 +167,10 @@ export default function LiveScore({
       );
 
       if (error) throw error;
-      if (!mountedRef.current) return;
+
+      if (!mountedRef.current || requestId !== loadSequenceRef.current) {
+        return;
+      }
 
       if (!data) {
         setMessage('Databáza nevrátila stav zápasu.');
@@ -161,9 +186,13 @@ export default function LiveScore({
         .maybeSingle();
 
       if (formatError) throw formatError;
-      if (!mountedRef.current) return;
+
+      if (!mountedRef.current || requestId !== loadSequenceRef.current) {
+        return;
+      }
 
       const configuredLegs = Number(format?.live_legs_to_win);
+
       if (Number.isInteger(configuredLegs) && configuredLegs > 0) {
         setLegsToWin(configuredLegs);
       }
@@ -180,11 +209,19 @@ export default function LiveScore({
         .order('visit_number', { ascending: false });
 
       if (historyError) throw historyError;
-      if (!mountedRef.current) return;
+
+      if (!mountedRef.current || requestId !== loadSequenceRef.current) {
+        return;
+      }
 
       const mapped = (visits || []).map((item) => {
-        const player = item.player_id === p1 ? 0 :
-          item.player_id === p2 ? 1 : 0;
+        let player = 0;
+
+        if (p1 && item.player_id === p1) {
+          player = 0;
+        } else if (p2 && item.player_id === p2) {
+          player = 1;
+        }
 
         return {
           player,
@@ -200,6 +237,7 @@ export default function LiveScore({
       });
 
       setHistory(mapped);
+      historyRef.current = mapped;
 
       if (data.live_status === 'finished') {
         setMessage('Zápas je ukončený.');
@@ -210,23 +248,32 @@ export default function LiveScore({
       } else if (
         getValue(data, 'bull_off_phase', 'live_bull_off_phase') === 'final'
       ) {
-        setMessage('Obaja hráči vyčerpali 45 šípok. Rozhodne záverečný rozstrel.');
+        setMessage(
+          'Obaja hráči vyčerpali 45 šípok. Rozhodne záverečný rozstrel.'
+        );
       } else {
         setMessage('Stav zápasu bol načítaný.');
       }
     } catch (error) {
       console.error('Načítanie zápasu zlyhalo:', error);
-      if (mountedRef.current) {
-        setMessage(`Zápas sa nepodarilo načítať: ${error.message}`);
+
+      if (mountedRef.current && requestId === loadSequenceRef.current) {
+        setMessage(
+          `Zápas sa nepodarilo načítať: ${error?.message || 'Neznáma chyba'}`
+        );
       }
     } finally {
-      if (mountedRef.current) setLoading(false);
+      if (mountedRef.current && requestId === loadSequenceRef.current) {
+        setLoading(false);
+      }
     }
   }
 
   useEffect(() => {
     mountedRef.current = true;
     finishingRef.current = false;
+    loadSequenceRef.current = 0;
+
     setLoading(true);
     setMatchCompleted(false);
 
@@ -234,12 +281,12 @@ export default function LiveScore({
 
     return () => {
       mountedRef.current = false;
+      loadSequenceRef.current += 1;
     };
   }, [matchId]);
 
-  // Synchronizácia zmien zápasu medzi zariadeniami.
   useEffect(() => {
-    if (!matchId) return;
+    if (!matchId) return undefined;
 
     const channel = supabase
       .channel(`live-score-${matchId}`)
@@ -252,7 +299,7 @@ export default function LiveScore({
           filter: `id=eq.${matchId}`,
         },
         () => {
-          loadMatch(false);
+          if (mountedRef.current) loadMatch(false);
         }
       )
       .on(
@@ -264,7 +311,7 @@ export default function LiveScore({
           filter: `match_id=eq.${matchId}`,
         },
         () => {
-          loadMatch(false);
+          if (mountedRef.current) loadMatch(false);
         }
       )
       .subscribe();
@@ -276,6 +323,7 @@ export default function LiveScore({
 
   function finishCallback(result) {
     if (finishingRef.current) return;
+
     finishingRef.current = true;
 
     if (typeof onFinish === 'function') {
@@ -350,6 +398,7 @@ export default function LiveScore({
       );
 
       if (error) throw error;
+
       if (data?.success === false) {
         throw new Error(data.message || 'Databáza odmietla návštevu.');
       }
@@ -359,6 +408,8 @@ export default function LiveScore({
       setDartsThisVisit(3);
 
       await loadMatch(false);
+
+      if (!mountedRef.current) return;
 
       const status = getValue(data, 'live_status');
 
@@ -383,6 +434,7 @@ export default function LiveScore({
           saved: true,
           databaseResult: data,
         });
+
         return;
       }
 
@@ -390,7 +442,9 @@ export default function LiveScore({
 
       if (phase === 'final') {
         setBullOffPhase('final');
-        setMessage('Obaja hráči vyčerpali 45 šípok. Rozhodne záverečný rozstrel na bull.');
+        setMessage(
+          'Obaja hráči vyčerpali 45 šípok. Rozhodne záverečný rozstrel na bull.'
+        );
       } else if (checkout) {
         setMessage(`${activeName} vyhráva leg!`);
       } else if (bust) {
@@ -400,7 +454,9 @@ export default function LiveScore({
       }
     } catch (error) {
       console.error('Uloženie návštevy zlyhalo:', error);
-      setMessage(`Návštevu sa nepodarilo uložiť: ${error.message}`);
+      setMessage(
+        `Návštevu sa nepodarilo uložiť: ${error?.message || 'Neznáma chyba'}`
+      );
     } finally {
       if (mountedRef.current) setSaving(false);
     }
@@ -424,6 +480,7 @@ export default function LiveScore({
       );
 
       if (error) throw error;
+
       if (data?.success === false) {
         throw new Error(data.message || 'Rozstrel sa nepodarilo uložiť.');
       }
@@ -433,11 +490,14 @@ export default function LiveScore({
           ...old,
           { phase: bullOffPhase, is_tie: true, winner_slot: null },
         ]);
+
         setMessage('Rozstrel je nerozhodný. Hráči musia hádzať znova.');
         return;
       }
 
       await loadMatch(false);
+
+      if (!mountedRef.current) return;
 
       setBullHistory((old) => [
         ...old,
@@ -451,8 +511,10 @@ export default function LiveScore({
       if (bullOffPhase === 'opening') {
         setBullOffPhase(null);
         setCurrentPlayer(winnerSlot);
-        setMessage(`${names[winnerSlot]} vyhráva úvodný rozstrel a začína prvý leg.`);
-      } else if (data.live_status === 'finished') {
+        setMessage(
+          `${names[winnerSlot]} vyhráva úvodný rozstrel a začína prvý leg.`
+        );
+      } else if (data?.live_status === 'finished') {
         setMatchCompleted(true);
         setMessage(`${names[winnerSlot]} vyhráva zápas rozstrelom na bull!`);
 
@@ -473,7 +535,9 @@ export default function LiveScore({
       }
     } catch (error) {
       console.error('Rozstrel zlyhal:', error);
-      setMessage(`Rozstrel sa nepodarilo uložiť: ${error.message}`);
+      setMessage(
+        `Rozstrel sa nepodarilo uložiť: ${error?.message || 'Neznáma chyba'}`
+      );
     } finally {
       if (mountedRef.current) setSaving(false);
     }
@@ -492,6 +556,7 @@ export default function LiveScore({
       );
 
       if (error) throw error;
+
       if (data?.success === false) {
         throw new Error(data.message || 'Undo sa nepodarilo.');
       }
@@ -503,10 +568,15 @@ export default function LiveScore({
       finishingRef.current = false;
 
       await loadMatch(false);
-      setMessage('Posledná návšteva bola vrátená.');
+
+      if (mountedRef.current) {
+        setMessage('Posledná návšteva bola vrátená.');
+      }
     } catch (error) {
       console.error('Undo zlyhalo:', error);
-      setMessage(`Poslednú návštevu sa nepodarilo vrátiť: ${error.message}`);
+      setMessage(
+        `Poslednú návštevu sa nepodarilo vrátiť: ${error?.message || 'Neznáma chyba'}`
+      );
     } finally {
       if (mountedRef.current) {
         setSaving(false);
@@ -519,6 +589,7 @@ export default function LiveScore({
     if (saving) return;
 
     setFinished(false);
+
     finishCallback({
       legs,
       history,
@@ -556,8 +627,8 @@ export default function LiveScore({
       position: 'fixed',
       inset: 0,
       zIndex: 99999,
-      width: '100vw',
-      height: '100dvh',
+      width: '100%',
+      height: '100%',
       minHeight: '100vh',
       overflow: 'auto',
       background: '#081426',
