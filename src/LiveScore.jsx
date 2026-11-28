@@ -361,10 +361,15 @@ export default function LiveScore({
     }
 
     const darts = Math.min(dartsThisVisit, remainingDarts);
-    const before = scores[currentPlayer];
+    const before = Number(scores[currentPlayer]);
     const after = before - value;
-    const checkout = after === 0 && doubleOut;
 
+    // Platný checkout: hráč dosiahne presne nulu
+    // a posledná šípka bola označená ako Double.
+    const checkout = after === 0 && doubleOut === true;
+
+    // BUST: prekročenie nuly, zostávajúca 1
+    // alebo dosiahnutie nuly bez Double.
     const bust =
       after < 0 ||
       after === 1 ||
@@ -392,7 +397,10 @@ export default function LiveScore({
         {
           p_match_id: matchId,
           p_visit_score: value,
-          p_double_out: doubleOut,
+
+          // Databáza dostane potvrdenie Double iba pri platnom checkoute.
+          p_double_out: checkout,
+
           p_darts_thrown: darts,
         }
       );
@@ -1024,7 +1032,7 @@ export default function LiveScore({
                 onChange={(e) => setDoubleOut(e.target.checked)}
                 disabled={disabled || !!bullOffPhase}
               />
-              Posledná šípka double
+              Posledná šípka bola Double
             </label>
 
             <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13 }}>
