@@ -1,9 +1,10 @@
+
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from './supabase';
 import LiveScore from './LiveScore';
-import { Monitor, Target, RefreshCw, ArrowLeft, LogOut } from 'lucide-react';
+import { Monitor, Target, RefreshCw, LogOut } from 'lucide-react';
 
-export default function TabletMode({ club, tournaments, players }) {
+export default function TabletMode({ club, tournaments = [], players = [] }) {
   const [tournamentId, setTournamentId] = useState('');
   const [boardNumber, setBoardNumber] = useState('');
   const [matches, setMatches] = useState([]);
@@ -74,7 +75,7 @@ export default function TabletMode({ club, tournaments, players }) {
   }, [club?.id, tournamentId, boardNumber]);
 
   useEffect(() => {
-    if (!tournamentId || !boardNumber) {
+    if (!tournamentId || !boardNumber || !club?.id) {
       setMatches([]);
       return;
     }
@@ -91,14 +92,16 @@ export default function TabletMode({ club, tournaments, players }) {
           table: 'matches',
           filter: `club_id=eq.${club.id}`,
         },
-        () => loadMatches()
+        () => {
+          loadMatches();
+        }
       )
       .subscribe();
 
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [club.id, tournamentId, boardNumber, loadMatches]);
+  }, [club?.id, tournamentId, boardNumber, loadMatches]);
 
   const boardMatches = useMemo(() => {
     return [...matches].sort((a, b) => {
@@ -114,13 +117,17 @@ export default function TabletMode({ club, tournaments, players }) {
 
   const isCompleted = match =>
     match.status === 'completed' ||
+    match.status === 'finished' ||
     match.live_status === 'finished';
 
   const isRunning = match =>
-    match.status === 'ongoing' &&
-    match.live_status !== 'finished';
+    !isCompleted(match) &&
+    (
+      match.status === 'ongoing' ||
+      match.live_status === 'playing'
+    );
 
-  function openMatch(match) {
+  const openMatch = match => {
     if (!match.player1_id || !match.player2_id) {
       setError('Tento zápas ešte nemá priradených oboch hráčov.');
       return;
@@ -133,35 +140,33 @@ export default function TabletMode({ club, tournaments, players }) {
 
     setError('');
     setActiveMatch(match);
-  }
+  };
 
-  function closeMatch() {
+  const closeMatch = async () => {
     setActiveMatch(null);
-    loadMatches();
-  }
+    await loadMatches();
+  };
 
-  function leaveTabletMode() {
+  const leaveTabletMode = () => {
     const url = new URL(window.location.href);
     url.searchParams.delete('tablet');
     window.location.href = url.toString();
-  }
+  };
 
   if (activeMatch) {
     return (
       <div className="sp-tablet-live">
         <LiveScore
+          key={activeMatch.id}
           matchId={activeMatch.id}
           player1={playerMap[activeMatch.player1_id] || 'Hráč 1'}
           player2={playerMap[activeMatch.player2_id] || 'Hráč 2'}
-          onFinish={result => {
-            setActiveMatch(null);
+          onFinish={async result => {
+            await closeMatch();
 
             if (result?.cancelled) {
-              loadMatches();
-              return;
+              setError('');
             }
-
-            loadMatches();
           }}
         />
       </div>
@@ -180,7 +185,7 @@ export default function TabletMode({ club, tournaments, players }) {
         </div>
 
         <div className="sp-tablet-club">
-          {club.name}
+          {club?.name || 'Klub'}
         </div>
 
         <button
@@ -197,7 +202,9 @@ export default function TabletMode({ club, tournaments, players }) {
           <div>
             <span>RIADENIE ZÁPASOV</span>
             <h1>Rozpis terča</h1>
-            <p>Vyber turnaj a terč, na ktorom bude tablet zapisovať zápasy.</p>
+            <p>
+              Vyber turnaj a terč, na ktorom bude tablet zapisovať zápasy.
+            </p>
           </div>
 
           <button
@@ -219,6 +226,7 @@ export default function TabletMode({ club, tournaments, players }) {
                 setTournamentId(e.target.value);
                 setBoardNumber('');
                 setMatches([]);
+                setError('');
               }}
             >
               <option value="">Vyber turnaj</option>
@@ -323,7 +331,11 @@ export default function TabletMode({ club, tournaments, players }) {
 
                     <button
                       className="sp-tablet-start"
-                      disabled={completed || !match.player1_id || !match.player2_id}
+                      disabled={
+                        completed ||
+                        !match.player1_id ||
+                        !match.player2_id
+                      }
                       onClick={() => openMatch(match)}
                     >
                       {completed
