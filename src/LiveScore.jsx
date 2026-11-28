@@ -389,16 +389,14 @@ export default function LiveScore({
     setMessage('Ukladám návštevu...');
 
     try {
-      // SPRÁVNE VOLANIE DATABÁZOVEJ FUNKCIE:
-      // sp_record_match_visit_v2
+      // Opravené volanie databázovej funkcie.
       const { data, error } = await supabase.rpc(
-        'sp_record_match_visit_v2',
+        'sp_record_match_visit_with_darts',
         {
           p_match_id: matchId,
-          p_entry_mode: 'sum',
           p_visit_score: value,
-          p_darts: null,
-          p_checkout_double: doubleOut,
+          p_double_out: checkout,
+          p_darts_thrown: darts,
         }
       );
 
