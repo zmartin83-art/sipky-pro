@@ -364,12 +364,9 @@ export default function LiveScore({
     const before = Number(scores[currentPlayer]);
     const after = before - value;
 
-    // Platný checkout: hráč dosiahne presne nulu
-    // a posledná šípka bola označená ako Double.
+    // Double sa vyžaduje iba pri dosiahnutí presnej nuly.
     const checkout = after === 0 && doubleOut === true;
 
-    // BUST: prekročenie nuly, zostávajúca 1
-    // alebo dosiahnutie nuly bez Double.
     const bust =
       after < 0 ||
       after === 1 ||
@@ -392,16 +389,16 @@ export default function LiveScore({
     setMessage('Ukladám návštevu...');
 
     try {
+      // SPRÁVNE VOLANIE DATABÁZOVEJ FUNKCIE:
+      // sp_record_match_visit_v2
       const { data, error } = await supabase.rpc(
-        'sp_record_match_visit_with_darts',
+        'sp_record_match_visit_v2',
         {
           p_match_id: matchId,
+          p_entry_mode: 'sum',
           p_visit_score: value,
-
-          // Databáza dostane potvrdenie Double iba pri platnom checkoute.
-          p_double_out: checkout,
-
-          p_darts_thrown: darts,
+          p_darts: null,
+          p_checkout_double: doubleOut,
         }
       );
 
