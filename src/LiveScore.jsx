@@ -36,6 +36,7 @@ export default function LiveScore({
 
   const names = [player1, player2];
   const activeName = names[currentPlayer] || 'Hráč';
+
   const remainingDarts = Math.max(
     0,
     MAX_DARTS - Number(dartsUsed[currentPlayer] || 0)
@@ -389,13 +390,14 @@ export default function LiveScore({
     setMessage('Ukladám návštevu...');
 
     try {
-      // Opravené volanie databázovej funkcie.
+      // Oprava: databáze posielame skutočný stav začiarknutia Double.
+      // Neposielame sem vypočítanú premennú checkout.
       const { data, error } = await supabase.rpc(
         'sp_record_match_visit_with_darts',
         {
           p_match_id: matchId,
           p_visit_score: value,
-          p_double_out: checkout,
+          p_double_out: doubleOut,
           p_darts_thrown: darts,
         }
       );
