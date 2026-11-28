@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase, supabaseConfigured } from './supabase';
 import LiveScore from './LiveScore';
 import PublicMatch from './PublicMatch';
+import TabletMode from './TabletMode';
 import Statistics from './Statistics';
 import Members from './Members';
 import Calendar from './Calendar';
@@ -50,6 +51,7 @@ function App() {
   const params = new URLSearchParams(window.location.search);
   const watchToken = params.get('watch');
   const inviteToken = params.get('invite');
+  const tabletMode = params.get('tablet') === '1';
   const invitationProcessed = useRef(false);
 
   const [session, setSession] = useState(null);
@@ -593,6 +595,18 @@ function App() {
   }
 
   const activePlayers = players.filter(p => p.active);
+
+  // Samostatný tabletový režim.
+  // Otvor aplikáciu s adresou: tvoja-adresa/?tablet=1
+  if (tabletMode) {
+    return (
+      <TabletMode
+        club={club}
+        tournaments={tournaments}
+        players={activePlayers}
+      />
+    );
+  }
 
   return (
     <div className="sp-app">
