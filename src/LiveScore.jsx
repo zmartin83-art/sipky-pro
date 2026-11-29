@@ -1,4 +1,3 @@
-
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from './supabase';
 
@@ -365,7 +364,6 @@ export default function LiveScore({
     const before = Number(scores[currentPlayer]);
     const after = before - value;
 
-    // Double sa vyžaduje iba pri dosiahnutí presnej nuly.
     const checkout = after === 0 && doubleOut === true;
 
     const bust =
@@ -373,25 +371,10 @@ export default function LiveScore({
       after === 1 ||
       (after === 0 && !doubleOut);
 
-    const entry = {
-      player: currentPlayer,
-      name: activeName,
-      scored: bust ? 0 : value,
-      entered: value,
-      before,
-      after: bust ? before : after,
-      darts,
-      bust,
-      checkout,
-      bullOff: false,
-    };
-
     setSaving(true);
     setMessage('Ukladám návštevu...');
 
     try {
-      // Oprava: databáze posielame skutočný stav začiarknutia Double.
-      // Neposielame sem vypočítanú premennú checkout.
       const { data, error } = await supabase.rpc(
         'sp_record_match_visit_with_darts',
         {
@@ -427,10 +410,14 @@ export default function LiveScore({
             Number(getValue(data, 'legs1', 'live_legs1') ?? legs[0]),
             Number(getValue(data, 'legs2', 'live_legs2') ?? legs[1]),
           ],
-          history: [entry, ...historyRef.current],
+          history: historyRef.current,
           scores: [
-            Number(getValue(data, 'remaining1', 'live_remaining1') ?? scores[0]),
-            Number(getValue(data, 'remaining2', 'live_remaining2') ?? scores[1]),
+            Number(
+              getValue(data, 'remaining1', 'live_remaining1') ?? scores[0]
+            ),
+            Number(
+              getValue(data, 'remaining2', 'live_remaining2') ?? scores[1]
+            ),
           ],
           darts: [
             Number(getValue(data, 'darts1', 'live_darts1') ?? dartsUsed[0]),
@@ -490,28 +477,16 @@ export default function LiveScore({
         throw new Error(data.message || 'Rozstrel sa nepodarilo uložiť.');
       }
 
-      if (isTie) {
-        setBullHistory((old) => [
-          ...old,
-          { phase: bullOffPhase, is_tie: true, winner_slot: null },
-        ]);
-
-        setMessage('Rozstrel je nerozhodný. Hráči musia hádzať znova.');
-        return;
-      }
-
+      // História rozstrelov sa načíta z databázy.
+      // Nepridávame ju ručne, aby sa záznam nezobrazil dvakrát.
       await loadMatch(false);
 
       if (!mountedRef.current) return;
 
-      setBullHistory((old) => [
-        ...old,
-        {
-          phase: bullOffPhase,
-          is_tie: false,
-          winner_slot: winnerSlot + 1,
-        },
-      ]);
+      if (isTie) {
+        setMessage('Rozstrel je nerozhodný. Hráči musia hádzať znova.');
+        return;
+      }
 
       if (bullOffPhase === 'opening') {
         setBullOffPhase(null);
@@ -639,7 +614,8 @@ export default function LiveScore({
       background: '#081426',
       color: '#f7f8fb',
       fontFamily: 'Arial, Helvetica, sans-serif',
-      padding: 'calc(clamp(10px, 2vw, 24px) + env(safe-area-inset-top)) calc(clamp(10px, 2vw, 24px) + env(safe-area-inset-right)) calc(clamp(10px, 2vw, 24px) + env(safe-area-inset-bottom)) calc(clamp(10px, 2vw, 24px) + env(safe-area-inset-left))',
+      padding:
+        'calc(clamp(10px, 2vw, 24px) + env(safe-area-inset-top)) calc(clamp(10px, 2vw, 24px) + env(safe-area-inset-right)) calc(clamp(10px, 2vw, 24px) + env(safe-area-inset-bottom)) calc(clamp(10px, 2vw, 24px) + env(safe-area-inset-left))',
       boxSizing: 'border-box',
       display: 'flex',
       flexDirection: 'column',
@@ -908,7 +884,14 @@ export default function LiveScore({
           padding: '10px 14px',
         }}
       >
-        <div style={{ color: '#e6b84b', fontSize: 'clamp(17px, 2.5vw, 22px)', fontWeight: 900, letterSpacing: 1 }}>
+        <div
+          style={{
+            color: '#e6b84b',
+            fontSize: 'clamp(17px, 2.5vw, 22px)',
+            fontWeight: 900,
+            letterSpacing: 1,
+          }}
+        >
           HRA NA {legsToWin} VÍŤAZNÝCH LEGOV
         </div>
         <div style={{ ...styles.small, marginTop: 4 }}>
@@ -931,8 +914,21 @@ export default function LiveScore({
       )}
 
       {bullOffPhase && !matchCompleted && (
-        <section style={{ ...styles.section, borderColor: '#bd9136', textAlign: 'center' }}>
-          <div style={{ color: '#e6b84b', fontSize: 22, fontWeight: 900, marginBottom: 8 }}>
+        <section
+          style={{
+            ...styles.section,
+            borderColor: '#bd9136',
+            textAlign: 'center',
+          }}
+        >
+          <div
+            style={{
+              color: '#e6b84b',
+              fontSize: 22,
+              fontWeight: 900,
+              marginBottom: 8,
+            }}
+          >
             {bullOffPhase === 'opening'
               ? 'ÚVODNÝ ROZSTREL – KTO ZAČÍNA?'
               : 'ZÁVEREČNÝ ROZSTREL – KTO VYHRÁVA LEG?'}
@@ -943,7 +939,13 @@ export default function LiveScore({
             Pri rovnakej vzdialenosti zvolí nerozhodný rozstrel.
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+              gap: 8,
+            }}
+          >
             <button
               style={{ ...styles.key, ...styles.gold, fontSize: 15 }}
               disabled={disabled}
@@ -961,7 +963,12 @@ export default function LiveScore({
           </div>
 
           <button
-            style={{ ...styles.button, width: '100%', marginTop: 9, borderColor: '#e6b84b' }}
+            style={{
+              ...styles.button,
+              width: '100%',
+              marginTop: 9,
+              borderColor: '#e6b84b',
+            }}
             disabled={disabled}
             onClick={() => recordBullOff(null, true)}
           >
@@ -977,10 +984,20 @@ export default function LiveScore({
 
       <div className="sp-lower" style={styles.lower}>
         <section style={styles.section}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 8,
+              marginBottom: 8,
+            }}
+          >
             <strong>ZADANIE NÁVŠTEVY</strong>
             <span style={styles.small}>
-              {bullOffPhase ? 'Čaká sa na rozstrel' : `Zostáva ${remainingDarts} šípok`}
+              {bullOffPhase
+                ? 'Čaká sa na rozstrel'
+                : `Zostáva ${remainingDarts} šípok`}
             </span>
           </div>
 
@@ -1021,8 +1038,24 @@ export default function LiveScore({
             </button>
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 10 }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13 }}>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 10,
+              flexWrap: 'wrap',
+              marginTop: 10,
+            }}
+          >
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 7,
+                fontSize: 13,
+              }}
+            >
               <input
                 type="checkbox"
                 checked={doubleOut}
@@ -1032,13 +1065,26 @@ export default function LiveScore({
               Posledná šípka bola Double
             </label>
 
-            <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13 }}>
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 7,
+                fontSize: 13,
+              }}
+            >
               Šípok:
               <select
                 value={dartsThisVisit}
                 onChange={(e) => setDartsThisVisit(Number(e.target.value))}
                 disabled={disabled || !!bullOffPhase}
-                style={{ background: '#1b3452', color: '#fff', padding: 7, borderRadius: 7, border: '1px solid #52647d' }}
+                style={{
+                  background: '#1b3452',
+                  color: '#fff',
+                  padding: 7,
+                  borderRadius: 7,
+                  border: '1px solid #52647d',
+                }}
               >
                 <option value={1}>1</option>
                 <option value={2}>2</option>
@@ -1048,7 +1094,13 @@ export default function LiveScore({
           </div>
 
           <button
-            style={{ ...styles.key, ...styles.gold, width: '100%', marginTop: 10, fontSize: 17 }}
+            style={{
+              ...styles.key,
+              ...styles.gold,
+              width: '100%',
+              marginTop: 10,
+              fontSize: 17,
+            }}
             disabled={disabled || !!bullOffPhase}
             onClick={recordVisit}
           >
@@ -1056,8 +1108,20 @@ export default function LiveScore({
           </button>
 
           <button
-            style={{ ...styles.button, width: '100%', marginTop: 8, borderColor: '#bd9136', color: '#f3cc70' }}
-            disabled={!history.length || saving || loading || matchCompleted || !!bullOffPhase}
+            style={{
+              ...styles.button,
+              width: '100%',
+              marginTop: 8,
+              borderColor: '#bd9136',
+              color: '#f3cc70',
+            }}
+            disabled={
+              !history.length ||
+              saving ||
+              loading ||
+              matchCompleted ||
+              !!bullOffPhase
+            }
             onClick={() => setUndoConfirm(true)}
           >
             KROK SPÄŤ – VRÁTIŤ POSLEDNÚ NÁVŠTEVU
@@ -1086,14 +1150,32 @@ export default function LiveScore({
             ))}
           </div>
 
-          <div style={{ marginTop: 12, borderTop: '1px solid #314762', paddingTop: 10 }}>
+          <div
+            style={{
+              marginTop: 12,
+              borderTop: '1px solid #314762',
+              paddingTop: 10,
+            }}
+          >
             <div style={styles.small}>POSLEDNÉ SKÓRE</div>
-            <div style={{ fontSize: 20, fontWeight: 900, color: '#e6b84b' }}>
+            <div
+              style={{
+                fontSize: 20,
+                fontWeight: 900,
+                color: '#e6b84b',
+              }}
+            >
               {scores[0]} : {scores[1]}
             </div>
           </div>
 
-          <div style={{ marginTop: 12, borderTop: '1px solid #314762', paddingTop: 10 }}>
+          <div
+            style={{
+              marginTop: 12,
+              borderTop: '1px solid #314762',
+              paddingTop: 10,
+            }}
+          >
             <div style={styles.small}>HISTÓRIA ROZSTRELOV</div>
 
             {bullHistory.length === 0 && (
@@ -1102,9 +1184,13 @@ export default function LiveScore({
 
             {bullHistory.map((item, index) => (
               <div key={index} style={styles.row}>
-                <span>{item.phase === 'opening' ? 'Úvodný' : 'Záverečný'} rozstrel</span>
+                <span>
+                  {item.phase === 'opening' ? 'Úvodný' : 'Záverečný'} rozstrel
+                </span>
                 <strong>
-                  {item.is_tie ? 'Remíza' : names[(item.winner_slot || 1) - 1]}
+                  {item.is_tie
+                    ? 'Remíza'
+                    : names[(item.winner_slot || 1) - 1]}
                 </strong>
               </div>
             ))}
@@ -1115,18 +1201,40 @@ export default function LiveScore({
       {undoConfirm && (
         <div style={styles.overlay}>
           <div style={{ ...styles.panel, width: 'min(440px, 100%)' }}>
-            <div style={{ color: '#e6b84b', fontSize: 21, fontWeight: 900 }}>
+            <div
+              style={{
+                color: '#e6b84b',
+                fontSize: 21,
+                fontWeight: 900,
+              }}
+            >
               VRÁTIŤ POSLEDNÚ NÁVŠTEVU?
             </div>
             <div style={{ margin: '14px 0', color: '#d7e0ec' }}>
-              Posledná návšteva bude odstránená zo zápasu. Táto zmena sa uloží aj do databázy.
+              Posledná návšteva bude odstránená zo zápasu. Táto zmena sa uloží
+              aj do databázy.
             </div>
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
-              <button style={styles.button} disabled={saving} onClick={() => setUndoConfirm(false)}>
+            <div
+              style={{
+                display: 'flex',
+                gap: 8,
+                justifyContent: 'center',
+                flexWrap: 'wrap',
+              }}
+            >
+              <button
+                style={styles.button}
+                disabled={saving}
+                onClick={() => setUndoConfirm(false)}
+              >
                 ZRUŠIŤ
               </button>
               <button
-                style={{ ...styles.button, background: '#bd9136', color: '#101827' }}
+                style={{
+                  ...styles.button,
+                  background: '#bd9136',
+                  color: '#101827',
+                }}
                 disabled={saving}
                 onClick={undoLastVisit}
               >
@@ -1140,7 +1248,13 @@ export default function LiveScore({
       {finished && (
         <div style={styles.overlay}>
           <div style={{ ...styles.panel, width: 'min(440px, 100%)' }}>
-            <div style={{ color: '#e6b84b', fontSize: 22, fontWeight: 900 }}>
+            <div
+              style={{
+                color: '#e6b84b',
+                fontSize: 22,
+                fontWeight: 900,
+              }}
+            >
               PREDČASNE UKONČIŤ ZÁPAS?
             </div>
             <div style={{ margin: '14px 0', fontSize: 28, fontWeight: 900 }}>
@@ -1150,12 +1264,26 @@ export default function LiveScore({
               Zápas sa ukončí bez uloženia oficiálneho výsledku.
               Nedokončený zápas sa nebude počítať do výsledkov.
             </div>
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
-              <button style={styles.button} onClick={() => setFinished(false)}>
+            <div
+              style={{
+                display: 'flex',
+                gap: 8,
+                justifyContent: 'center',
+                flexWrap: 'wrap',
+              }}
+            >
+              <button
+                style={styles.button}
+                onClick={() => setFinished(false)}
+              >
                 Pokračovať v zápase
               </button>
               <button
-                style={{ ...styles.button, background: '#bd9136', color: '#101827' }}
+                style={{
+                  ...styles.button,
+                  background: '#bd9136',
+                  color: '#101827',
+                }}
                 disabled={saving}
                 onClick={abandonMatch}
               >
@@ -1169,14 +1297,24 @@ export default function LiveScore({
       {matchCompleted && (
         <div style={styles.overlay}>
           <div style={{ ...styles.panel, width: 'min(440px, 100%)' }}>
-            <div style={{ color: '#e6b84b', fontSize: 25, fontWeight: 900 }}>
+            <div
+              style={{
+                color: '#e6b84b',
+                fontSize: 25,
+                fontWeight: 900,
+              }}
+            >
               ZÁPAS UKONČENÝ
             </div>
             <div style={{ margin: '15px 0', fontSize: 30, fontWeight: 900 }}>
               {legs[0]} : {legs[1]}
             </div>
             <button
-              style={{ ...styles.key, ...styles.gold, width: '100%' }}
+              style={{
+                ...styles.key,
+                ...styles.gold,
+                width: '100%',
+              }}
               onClick={closeScreen}
             >
               ZAVRIEŤ ZÁPAS
