@@ -738,14 +738,19 @@ function App() {
         registered_players_at_setup: entrants.length,
         competition_format_selected: false,
       };
-      const { error } = await supabase
+      const { data: updatedTournament, error } = await supabase
         .from('tournaments')
         .update({ settings: nextSettings })
-        .eq('id', tournament.id);
+        .eq('id', tournament.id)
+        .select('id, settings')
+        .single();
       if (error) throw error;
+      if (!updatedTournament?.id) {
+        throw new Error('Databáza nepotvrdila uzavretie prihlasovania. Skontroluj UPDATE RLS pravidlo tabuľky tournaments.');
+      }
 
       setTournaments(current => current.map(item =>
-        item.id === tournament.id ? { ...item, settings: nextSettings } : item
+        item.id === tournament.id ? { ...item, settings: updatedTournament.settings } : item
       ));
       setManagingTournamentId(tournament.id);
       setGroupCount(Math.max(1, Math.min(Math.ceil(entrants.length / 4), entrants.length)));
@@ -1820,10 +1825,17 @@ function App() {
                                 group_count: format === 'round_robin' || format === 'league' ? 1 : (Number(groupCount) || 2),
                                 competition_format_selected: true,
                               };
-                              const { error } = await supabase.from('tournaments').update({ format, settings }).eq('id', managedTournament.id);
+                              const { data: updatedTournament, error } = await supabase
+                                .from('tournaments')
+                                .update({ format, settings })
+                                .eq('id', managedTournament.id)
+                                .select('id, format, settings')
+                                .single();
                               if (error) setMessage('Systém súťaže sa nepodarilo uložiť: ' + error.message);
-                              else {
-                                setTournaments(current => current.map(item => item.id === managedTournament.id ? { ...item, format, settings } : item));
+                              else if (!updatedTournament?.id) {
+                                setMessage('Databáza nepotvrdila uloženie formátu. Skontroluj UPDATE RLS pravidlo tabuľky tournaments.');
+                              } else {
+                                setTournaments(current => current.map(item => item.id === managedTournament.id ? { ...item, format: updatedTournament.format, settings: updatedTournament.settings } : item));
                                 setMessage('Systém súťaže bol uložený.');
                               }
                             }}
