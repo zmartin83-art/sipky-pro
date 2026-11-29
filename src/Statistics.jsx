@@ -1,25 +1,29 @@
-
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from './supabase';
 import {
   BarChart3, Trophy, Target, Crosshair, Search, RefreshCw
 } from 'lucide-react';
 
 const number = value => Number(value) || 0;
-
-const percent = (wins, matches) =>
-  matches ? Math.round((wins / matches) * 100) : 0;
+const percent = (wins, matches) => matches ? Math.round((wins / matches) * 100) : 0;
 
 export default function Statistics({ clubId, players = [] }) {
   const [matches, setMatches] = useState([]);
   const [visits, setVisits] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(Boolean(clubId));
   const [error, setError] = useState('');
   const [selectedPlayer, setSelectedPlayer] = useState('all');
   const [search, setSearch] = useState('');
+  const [dartsColumnAvailable, setDartsColumnAvailable] = useState(true);
 
-  async function load() {
-    if (!clubId) return;
+  const load = useCallback(async () => {
+    if (!clubId) {
+      setMatches([]);
+      setVisits([]);
+      setError('Najprv vyber klub, pre ktorý chceš zobraziť štatistiky.');
+      setLoading(false);
+      return;
+    }
 
     setLoading(true);
     setError('');
@@ -27,16 +31,7 @@ export default function Statistics({ clubId, players = [] }) {
     try {
       const { data: matchRows, error: matchError } = await supabase
         .from('matches')
-        .select(`
-          id,
-          player1_id,
-          player2_id,
-          score1,
-          score2,
-          winner_id,
-          result_confirmed_at,
-          status
-        `)
+        .select('id, player1_id, player2_id, score1, score2, winner_id, result_confirmed_at, status')
         .eq('club_id', clubId)
         .eq('status', 'finished')
         .not('result_confirmed_at', 'is', null)
@@ -53,37 +48,48 @@ export default function Statistics({ clubId, players = [] }) {
       }
 
       const matchIds = confirmedMatches.map(match => match.id);
+      let visitRows = null;
 
-      const { data: visitRows, error: visitError } = await supabase
+      // Novšie databázy môžu obsahovať darts_thrown. Ak stĺpec ešte
+      // nie je vytvorený, načítanie štatistík pokračuje bez neho.
+      const withDarts = await supabase
         .from('match_visits')
-        .select(`
-          match_id,
-          player_id,
-          visit_score,
-          is_bust,
-          is_checkout,
-          darts_thrown
-        `)
+        .select('match_id, player_id, visit_score, is_bust, is_checkout, darts_thrown')
         .in('match_id', matchIds);
 
-      if (visitError) throw visitError;
+      if (!withDarts.error) {
+        visitRows = withDarts.data || [];
+        setDartsColumnAvailable(true);
+      } else if (/darts_thrown|column .* does not exist|schema cache/i.test(withDarts.error.message || '')) {
+        const withoutDarts = await supabase
+          .from('match_visits')
+          .select('match_id, player_id, visit_score, is_bust, is_checkout')
+          .in('match_id', matchIds);
 
-      setVisits(visitRows || []);
+        if (withoutDarts.error) throw withoutDarts.error;
+
+        visitRows = withoutDarts.data || [];
+        setDartsColumnAvailable(false);
+      } else {
+        throw withDarts.error;
+      }
+
+      setVisits(visitRows);
     } catch (err) {
       setError(err?.message || 'Štatistiky sa nepodarilo načítať.');
     } finally {
       setLoading(false);
     }
-  }
+  }, [clubId]);
 
   useEffect(() => {
     load();
-  }, [clubId]);
+  }, [load]);
 
   const rows = useMemo(() => {
     const result = players.map(player => ({
       id: player.id,
-      name: player.name,
+      name: player.name || 'Neznámy hráč',
       nickname: player.nickname,
       matches: 0,
       wins: 0,
@@ -98,21 +104,21 @@ export default function Statistics({ clubId, players = [] }) {
       busts: 0,
     }));
 
-    const byId = new Map(result.map(player => [player.id, player]));
+    const byId = new Map(result.map(player => [String(player.id), player]));
 
     matches.forEach(match => {
-      const player1 = byId.get(match.player1_id);
-      const player2 = byId.get(match.player2_id);
+      const player1 = byId.get(String(match.player1_id));
+      const player2 = byId.get(String(match.player2_id));
 
       if (!player1 || !player2) return;
 
       player1.matches++;
       player2.matches++;
 
-      if (match.winner_id === player1.id) {
+      if (String(match.winner_id) === String(player1.id)) {
         player1.wins++;
         player2.losses++;
-      } else if (match.winner_id === player2.id) {
+      } else if (String(match.winner_id) === String(player2.id)) {
         player2.wins++;
         player1.losses++;
       }
@@ -125,13 +131,12 @@ export default function Statistics({ clubId, players = [] }) {
     });
 
     visits.forEach(visit => {
-      const player = byId.get(visit.player_id);
+      const player = byId.get(String(visit.player_id));
       if (!player) return;
 
       const isBust = visit.is_bust === true;
       const score = isBust ? 0 : number(visit.visit_score);
 
-      // Pri chýbajúcom počte šípok sa použijú tri.
       const darts = number(visit.darts_thrown) > 0
         ? number(visit.darts_thrown)
         : 3;
@@ -164,7 +169,7 @@ export default function Statistics({ clubId, players = [] }) {
   }, [players, matches, visits]);
 
   const visibleRows = rows.filter(player =>
-    (selectedPlayer === 'all' || player.id === selectedPlayer) &&
+    (selectedPlayer === 'all' || String(player.id) === String(selectedPlayer)) &&
     `${player.name} ${player.nickname || ''}`
       .toLowerCase()
       .includes(search.toLowerCase())
@@ -180,9 +185,7 @@ export default function Statistics({ clubId, players = [] }) {
     <div className="sp-statistics">
       <div className="sp-page-title">
         <div>
-          <span className="sp-kicker">
-            ŠÍPKY PRO / ANALYTIKA KLUBU
-          </span>
+          <span className="sp-kicker">ŠÍPKY PRO / ANALYTIKA KLUBU</span>
           <h1>Štatistiky</h1>
           <p>
             Výsledky a výkonnosť hráčov klubu.
@@ -193,16 +196,14 @@ export default function Statistics({ clubId, players = [] }) {
         <button
           className="sp-outline"
           onClick={load}
-          disabled={loading}
+          disabled={loading || !clubId}
         >
           <RefreshCw size={15} />
           Obnoviť
         </button>
       </div>
 
-      {error && (
-        <div className="sp-message">{error}</div>
-      )}
+      {error && <div className="sp-message">{error}</div>}
 
       <div className="sp-overview-grid">
         <div className="sp-overview-card">
@@ -236,9 +237,7 @@ export default function Statistics({ clubId, players = [] }) {
               Hráč
               <select
                 value={selectedPlayer}
-                onChange={event =>
-                  setSelectedPlayer(event.target.value)
-                }
+                onChange={event => setSelectedPlayer(event.target.value)}
               >
                 <option value="all">Všetci hráči</option>
 
@@ -264,10 +263,15 @@ export default function Statistics({ clubId, players = [] }) {
           </div>
         </div>
 
-        {loading ? (
-          <p className="sp-empty">
-            Načítavam štatistiky…
+        {!dartsColumnAvailable && !loading && (
+          <p className="sp-stat-note">
+            Priemer je orientačný: databáza zatiaľ neukladá
+            presný počet šípok pri každej návšteve.
           </p>
+        )}
+
+        {loading ? (
+          <p className="sp-empty">Načítavam štatistiky…</p>
         ) : !visibleRows.length ? (
           <p className="sp-empty">
             Zatiaľ nie sú dostupné žiadne štatistiky.
@@ -299,22 +303,23 @@ export default function Statistics({ clubId, players = [] }) {
 
                     <td>
                       <strong>{player.name}</strong>
-                      {player.nickname && (
-                        <small>{player.nickname}</small>
-                      )}
+                      {player.nickname && <small>{player.nickname}</small>}
                     </td>
 
                     <td>{player.matches}</td>
                     <td>{player.wins}</td>
                     <td>{player.losses}</td>
                     <td>{player.winRate}%</td>
+
                     <td>
                       {player.legsFor}:{player.legsAgainst}
                     </td>
+
                     <td>
                       {player.legDifference > 0 ? '+' : ''}
                       {player.legDifference}
                     </td>
+
                     <td>{player.average.toFixed(2)}</td>
                     <td>{player.highVisit}</td>
                     <td>{player.checkouts}</td>
@@ -357,6 +362,12 @@ export default function Statistics({ clubId, players = [] }) {
 
         .sp-stat-filters .sp-search {
           max-width:220px;
+        }
+
+        .sp-stat-note {
+          color:var(--muted);
+          font-size:12px;
+          margin:0 0 12px;
         }
 
         .sp-stat-table-wrap {
