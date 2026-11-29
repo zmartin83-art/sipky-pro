@@ -4,7 +4,7 @@ import { supabase } from './supabase';
 import {
   BarChart3, Trophy, Target, Crosshair, Search, RefreshCw,
   History, UserRound, CalendarDays, ArrowLeft, Eye,
-  X, CheckCircle2, AlertTriangle, Clock, Darts
+  X, CheckCircle2, AlertTriangle, Clock
 } from 'lucide-react';
 
 const number = value => Number(value) || 0;
@@ -269,7 +269,6 @@ export default function Statistics({ clubId, players = [] }) {
     checkouts: visits.filter(visit => visit.is_checkout).length
   }), [matches, visits]);
 
-  // Načítanie kompletného detailu vybraného zápasu.
   const openMatchDetail = async match => {
     setSelectedMatch(match);
     setMatchVisits([]);
@@ -291,7 +290,6 @@ export default function Statistics({ clubId, players = [] }) {
         if (first && second) return first - second;
         if (first) return -1;
         if (second) return 1;
-
         return 0;
       });
 
@@ -311,9 +309,95 @@ export default function Statistics({ clubId, players = [] }) {
     setDetailError('');
   };
 
-  const getVisitPlayerName = visit => {
-    return playerNames.get(String(visit.player_id)) || 'Neznámy hráč';
-  };
+  const getVisitPlayerName = visit =>
+    playerNames.get(String(visit.player_id)) || 'Neznámy hráč';
+
+  // Výpočet štatistík každého hráča z návštev konkrétneho zápasu.
+  const matchPlayerStats = useMemo(() => {
+    if (!selectedMatch) return [];
+
+    const ids = [
+      selectedMatch.player1_id,
+      selectedMatch.player2_id
+    ];
+
+    return ids.map((playerId, index) => {
+      const ownVisits = matchVisits.filter(
+        visit => String(visit.player_id) === String(playerId)
+      );
+
+      let points = 0;
+      let darts = 0;
+      let highVisit = 0;
+      let count180 = 0;
+      let checkouts = 0;
+      let busts = 0;
+      let checkoutAttempts = 0;
+      let hasCheckoutData = true;
+      let exactDarts = true;
+
+      ownVisits.forEach(visit => {
+        const isBust = visit.is_bust === true;
+        const isCheckout = visit.is_checkout === true;
+        const score = isBust ? 0 : number(visit.visit_score);
+        const thrown = number(visit.darts_thrown);
+
+        points += score;
+
+        if (thrown > 0) {
+          darts += thrown;
+        } else {
+          darts += 3;
+          exactDarts = false;
+        }
+
+        if (!isBust) {
+          highVisit = Math.max(highVisit, score);
+          if (score === 180) count180++;
+        }
+
+        if (isBust) busts++;
+        if (isCheckout) checkouts++;
+
+        // Checkout pokus sa počíta iba vtedy, ak je uložený
+        // počiatočný zostávajúci stav hráča.
+        const remainingField = index === 0
+          ? visit.remaining1_before
+          : visit.remaining2_before;
+
+        if (remainingField === undefined || remainingField === null) {
+          hasCheckoutData = false;
+        } else {
+          const remaining = number(remainingField);
+          if (remaining > 1 && remaining <= 170) {
+            checkoutAttempts++;
+          }
+        }
+      });
+
+      const average = darts > 0
+        ? (points / darts) * 3
+        : 0;
+
+      return {
+        id: playerId,
+        name: playerNames.get(String(playerId)) || `Hráč ${index + 1}`,
+        visits: ownVisits.length,
+        points,
+        darts,
+        average,
+        highVisit,
+        count180,
+        checkouts,
+        busts,
+        checkoutAttempts,
+        checkoutRate: hasCheckoutData && checkoutAttempts > 0
+          ? Math.round((checkouts / checkoutAttempts) * 100)
+          : null,
+        exactDarts
+      };
+    });
+  }, [selectedMatch, matchVisits, playerNames]);
 
   const matchPlayer1Name = selectedMatch
     ? playerNames.get(String(selectedMatch.player1_id)) || 'Hráč 1'
@@ -458,7 +542,6 @@ export default function Statistics({ clubId, players = [] }) {
                     }
                   >
                     <td>{index + 1}</td>
-
                     <td>
                       <button
                         type="button"
@@ -469,12 +552,8 @@ export default function Statistics({ clubId, players = [] }) {
                         <span>{player.name}</span>
                         <Eye size={14} />
                       </button>
-
-                      {player.nickname && (
-                        <small>{player.nickname}</small>
-                      )}
+                      {player.nickname && <small>{player.nickname}</small>}
                     </td>
-
                     <td>{player.matches}</td>
                     <td>{player.wins}</td>
                     <td>{player.losses}</td>
@@ -518,34 +597,13 @@ export default function Statistics({ clubId, players = [] }) {
           </div>
 
           <div className="sp-player-stat-grid">
-            <div>
-              <span>Odohrané zápasy</span>
-              <strong>{selectedStats.matches}</strong>
-            </div>
-            <div>
-              <span>Výhry</span>
-              <strong>{selectedStats.wins}</strong>
-            </div>
-            <div>
-              <span>Prehry</span>
-              <strong>{selectedStats.losses}</strong>
-            </div>
-            <div>
-              <span>Úspešnosť</span>
-              <strong>{selectedStats.winRate}%</strong>
-            </div>
-            <div>
-              <span>Priemer / 3 šípky</span>
-              <strong>{selectedStats.average.toFixed(2)}</strong>
-            </div>
-            <div>
-              <span>Najvyššia návšteva</span>
-              <strong>{selectedStats.highVisit}</strong>
-            </div>
-            <div>
-              <span>Checkouty</span>
-              <strong>{selectedStats.checkouts}</strong>
-            </div>
+            <div><span>Odohrané zápasy</span><strong>{selectedStats.matches}</strong></div>
+            <div><span>Výhry</span><strong>{selectedStats.wins}</strong></div>
+            <div><span>Prehry</span><strong>{selectedStats.losses}</strong></div>
+            <div><span>Úspešnosť</span><strong>{selectedStats.winRate}%</strong></div>
+            <div><span>Priemer / 3 šípky</span><strong>{selectedStats.average.toFixed(2)}</strong></div>
+            <div><span>Najvyššia návšteva</span><strong>{selectedStats.highVisit}</strong></div>
+            <div><span>Checkouty</span><strong>{selectedStats.checkouts}</strong></div>
             <div>
               <span>Rozdiel legov</span>
               <strong>
@@ -553,22 +611,10 @@ export default function Statistics({ clubId, players = [] }) {
                 {selectedStats.legDifference}
               </strong>
             </div>
-            <div>
-              <span>Počet návštev</span>
-              <strong>{selectedStats.visits}</strong>
-            </div>
-            <div>
-              <span>Počet BUST</span>
-              <strong>{selectedStats.busts}</strong>
-            </div>
-            <div>
-              <span>Vyhrané legy</span>
-              <strong>{selectedStats.legsFor}</strong>
-            </div>
-            <div>
-              <span>Prehrané legy</span>
-              <strong>{selectedStats.legsAgainst}</strong>
-            </div>
+            <div><span>Počet návštev</span><strong>{selectedStats.visits}</strong></div>
+            <div><span>Počet BUST</span><strong>{selectedStats.busts}</strong></div>
+            <div><span>Vyhrané legy</span><strong>{selectedStats.legsFor}</strong></div>
+            <div><span>Prehrané legy</span><strong>{selectedStats.legsAgainst}</strong></div>
           </div>
         </div>
       )}
@@ -614,7 +660,6 @@ export default function Statistics({ clubId, players = [] }) {
                     <span> – </span>
                     {match.opponentName}
                   </strong>
-
                   <small>
                     <CalendarDays size={12} />
                     {dateLabel(match.result_confirmed_at)}
@@ -632,7 +677,6 @@ export default function Statistics({ clubId, players = [] }) {
                   type="button"
                   className="sp-match-detail-button"
                   onClick={() => openMatchDetail(match)}
-                  title="Otvoriť detail zápasu"
                 >
                   <Eye size={15} />
                   <span>Detail</span>
@@ -699,6 +743,71 @@ export default function Statistics({ clubId, players = [] }) {
               Víťaz zápasu: <strong>{matchWinnerName}</strong>
             </div>
 
+            <div className="sp-detail-stats-heading">
+              <BarChart3 size={18} />
+              <strong>Štatistiky hráčov v zápase</strong>
+            </div>
+
+            {!detailLoading && !detailError && matchVisits.length > 0 && (
+              <>
+                <div className="sp-detail-player-stats">
+                  {matchPlayerStats.map((stat, index) => (
+                    <div className="sp-detail-player-stat-card" key={stat.id}>
+                      <div className="sp-detail-player-stat-name">
+                        <span>HRÁČ {index + 1}</span>
+                        <strong>{stat.name}</strong>
+                      </div>
+
+                      <div className="sp-detail-stat-grid">
+                        <div>
+                          <span>Priemer / 3 šípky</span>
+                          <strong>{stat.average.toFixed(2)}</strong>
+                        </div>
+                        <div>
+                          <span>Najvyššia návšteva</span>
+                          <strong>{stat.highVisit}</strong>
+                        </div>
+                        <div>
+                          <span>Počet 180</span>
+                          <strong>{stat.count180}</strong>
+                        </div>
+                        <div>
+                          <span>Checkouty</span>
+                          <strong>{stat.checkouts}</strong>
+                        </div>
+                        <div>
+                          <span>BUST</span>
+                          <strong>{stat.busts}</strong>
+                        </div>
+                        <div>
+                          <span>Checkout úspešnosť</span>
+                          <strong>
+                            {stat.checkoutRate === null
+                              ? '—'
+                              : `${stat.checkoutRate}%`}
+                          </strong>
+                        </div>
+                      </div>
+
+                      {!stat.exactDarts && (
+                        <p className="sp-detail-stat-note">
+                          Priemer je orientačný, pretože pri niektorých
+                          návštevách chýba presný počet šípok.
+                        </p>
+                      )}
+
+                      {stat.checkoutRate === null && (
+                        <p className="sp-detail-stat-note">
+                          Úspešnosť checkoutov nie je možné vypočítať:
+                          chýbajú údaje o zostávajúcich bodoch pred návštevou.
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+
             <div className="sp-detail-visits-heading">
               <div>
                 <History size={18} />
@@ -738,18 +847,14 @@ export default function Statistics({ clubId, players = [] }) {
                     {matchVisits.map((visit, index) => {
                       const isBust = visit.is_bust === true;
                       const isCheckout = visit.is_checkout === true;
-                      const score = isBust
-                        ? 0
-                        : number(visit.visit_score);
+                      const score = isBust ? 0 : number(visit.visit_score);
 
                       return (
                         <tr
                           key={visit.id || `${visit.player_id}-${index}`}
                           className={isBust ? 'bust-row' : isCheckout ? 'checkout-row' : ''}
                         >
-                          <td>
-                            {number(visit.visit_number) || index + 1}
-                          </td>
+                          <td>{number(visit.visit_number) || index + 1}</td>
                           <td className="sp-detail-visit-player">
                             {getVisitPlayerName(visit)}
                           </td>
@@ -827,13 +932,8 @@ export default function Statistics({ clubId, players = [] }) {
           flex-wrap:wrap;
         }
 
-        .sp-stat-filters label {
-          min-width:180px;
-        }
-
-        .sp-stat-filters .sp-search {
-          max-width:220px;
-        }
+        .sp-stat-filters label { min-width:180px; }
+        .sp-stat-filters .sp-search { max-width:220px; }
 
         .sp-stat-note {
           color:var(--muted);
@@ -841,9 +941,7 @@ export default function Statistics({ clubId, players = [] }) {
           margin:0 0 12px;
         }
 
-        .sp-stat-table-wrap {
-          overflow-x:auto;
-        }
+        .sp-stat-table-wrap { overflow-x:auto; }
 
         .sp-stat-table {
           width:100%;
@@ -866,14 +964,10 @@ export default function Statistics({ clubId, players = [] }) {
         }
 
         .sp-stat-table th:nth-child(2),
-        .sp-stat-table td:nth-child(2) {
-          text-align:left;
-        }
+        .sp-stat-table td:nth-child(2) { text-align:left; }
 
         .sp-stat-table td strong,
-        .sp-stat-table td small {
-          display:block;
-        }
+        .sp-stat-table td small { display:block; }
 
         .sp-stat-table td small {
           color:var(--muted);
@@ -899,9 +993,7 @@ export default function Statistics({ clubId, players = [] }) {
           text-decoration:underline;
         }
 
-        .sp-player-link svg {
-          opacity:.65;
-        }
+        .sp-player-link svg { opacity:.65; }
 
         .sp-statistics .sp-stat-section-title {
           display:flex;
@@ -916,9 +1008,7 @@ export default function Statistics({ clubId, players = [] }) {
           gap:4px;
         }
 
-        .sp-stat-section-title strong {
-          font-size:16px;
-        }
+        .sp-stat-section-title strong { font-size:16px; }
 
         .sp-stat-section-title span {
           font-size:11px;
@@ -926,9 +1016,7 @@ export default function Statistics({ clubId, players = [] }) {
         }
 
         .sp-player-stat-card,
-        .sp-history-panel {
-          margin-top:18px;
-        }
+        .sp-history-panel { margin-top:18px; }
 
         .sp-profile-toolbar {
           display:flex;
@@ -1133,9 +1221,7 @@ export default function Statistics({ clubId, players = [] }) {
           min-width:0;
         }
 
-        .sp-detail-player:last-child {
-          text-align:right;
-        }
+        .sp-detail-player:last-child { text-align:right; }
 
         .sp-detail-player>span,
         .sp-detail-final-score>span {
@@ -1159,9 +1245,7 @@ export default function Statistics({ clubId, players = [] }) {
           font-weight:900;
         }
 
-        .sp-detail-player:last-child small {
-          justify-content:flex-end;
-        }
+        .sp-detail-player:last-child small { justify-content:flex-end; }
 
         .sp-detail-final-score {
           display:grid;
@@ -1203,8 +1287,85 @@ export default function Statistics({ clubId, players = [] }) {
           font-size:12px;
         }
 
-        .sp-detail-winner strong {
-          color:#fff;
+        .sp-detail-winner strong { color:#fff; }
+
+        .sp-detail-stats-heading {
+          display:flex;
+          align-items:center;
+          gap:9px;
+          color:var(--gold2);
+          margin:0 0 12px;
+        }
+
+        .sp-detail-stats-heading strong { font-size:15px; }
+
+        .sp-detail-player-stats {
+          display:grid;
+          grid-template-columns:repeat(2,minmax(0,1fr));
+          gap:12px;
+          margin-bottom:22px;
+        }
+
+        .sp-detail-player-stat-card {
+          padding:14px;
+          border:1px solid var(--line);
+          border-radius:11px;
+          background:#0b1728;
+          min-width:0;
+        }
+
+        .sp-detail-player-stat-name {
+          display:grid;
+          gap:5px;
+          padding-bottom:11px;
+          margin-bottom:11px;
+          border-bottom:1px solid var(--line);
+        }
+
+        .sp-detail-player-stat-name span {
+          color:var(--muted);
+          font-size:9px;
+          font-weight:900;
+          letter-spacing:1px;
+        }
+
+        .sp-detail-player-stat-name strong {
+          color:var(--gold2);
+          font-size:15px;
+          overflow-wrap:anywhere;
+        }
+
+        .sp-detail-stat-grid {
+          display:grid;
+          grid-template-columns:repeat(2,minmax(0,1fr));
+          gap:9px;
+        }
+
+        .sp-detail-stat-grid>div {
+          display:grid;
+          gap:5px;
+          padding:9px;
+          border:1px solid var(--line);
+          border-radius:8px;
+          background:#101e32;
+        }
+
+        .sp-detail-stat-grid span {
+          color:var(--muted);
+          font-size:10px;
+        }
+
+        .sp-detail-stat-grid strong {
+          color:var(--gold2);
+          font-size:19px;
+          font-weight:900;
+        }
+
+        .sp-detail-stat-note {
+          margin:10px 0 0;
+          color:var(--muted);
+          font-size:10px;
+          line-height:1.5;
         }
 
         .sp-detail-visits-heading {
@@ -1222,9 +1383,7 @@ export default function Statistics({ clubId, players = [] }) {
           color:var(--gold2);
         }
 
-        .sp-detail-visits-heading strong {
-          font-size:15px;
-        }
+        .sp-detail-visits-heading strong { font-size:15px; }
 
         .sp-detail-visits-heading>span {
           color:var(--muted);
@@ -1258,21 +1417,11 @@ export default function Statistics({ clubId, players = [] }) {
           text-transform:uppercase;
         }
 
-        .sp-detail-visits-table tbody tr:last-child td {
-          border-bottom:0;
-        }
+        .sp-detail-visits-table tbody tr:last-child td { border-bottom:0; }
+        .sp-detail-visits-table .bust-row { background:rgba(255,90,100,.07); }
+        .sp-detail-visits-table .checkout-row { background:rgba(70,210,150,.07); }
 
-        .sp-detail-visits-table .bust-row {
-          background:rgba(255,90,100,.07);
-        }
-
-        .sp-detail-visits-table .checkout-row {
-          background:rgba(70,210,150,.07);
-        }
-
-        .sp-detail-visit-player {
-          font-weight:800;
-        }
+        .sp-detail-visit-player { font-weight:800; }
 
         .sp-detail-visit-score {
           font-size:15px;
@@ -1288,17 +1437,9 @@ export default function Statistics({ clubId, players = [] }) {
           font-weight:900;
         }
 
-        .sp-visit-status.bust {
-          color:#ff8d96;
-        }
-
-        .sp-visit-status.checkout {
-          color:#70e0b0;
-        }
-
-        .sp-visit-status.normal {
-          color:var(--muted);
-        }
+        .sp-visit-status.bust { color:#ff8d96; }
+        .sp-visit-status.checkout { color:#70e0b0; }
+        .sp-visit-status.normal { color:var(--muted); }
 
         .sp-detail-loading,
         .sp-detail-empty,
@@ -1317,9 +1458,7 @@ export default function Statistics({ clubId, players = [] }) {
           text-align:center;
         }
 
-        .sp-detail-error {
-          color:#ff9ca3;
-        }
+        .sp-detail-error { color:#ff9ca3; }
 
         .sp-detail-footer {
           display:flex;
@@ -1341,17 +1480,9 @@ export default function Statistics({ clubId, players = [] }) {
         }
 
         @media(max-width:700px) {
-          .sp-stat-filters {
-            width:100%;
-          }
-
-          .sp-stat-filters label {
-            width:100%;
-          }
-
-          .sp-stat-filters .sp-search {
-            max-width:none;
-          }
+          .sp-stat-filters { width:100%; }
+          .sp-stat-filters label { width:100%; }
+          .sp-stat-filters .sp-search { max-width:none; }
 
           .sp-player-stat-grid {
             grid-template-columns:repeat(2,minmax(0,1fr));
@@ -1363,35 +1494,30 @@ export default function Statistics({ clubId, players = [] }) {
             padding:10px;
           }
 
-          .sp-history-score {
-            font-size:15px;
-          }
+          .sp-history-score { font-size:15px; }
 
           .sp-match-detail-button {
             grid-column:2 / 4;
             justify-self:end;
           }
 
-          .sp-match-detail-modal {
-            padding:15px;
-          }
+          .sp-match-detail-modal { padding:15px; }
 
           .sp-detail-scoreboard {
             gap:7px;
             padding:15px 8px;
           }
 
-          .sp-detail-player>strong {
-            font-size:13px;
-          }
-
-          .sp-detail-final-score>strong {
-            font-size:29px;
-          }
+          .sp-detail-player>strong { font-size:13px; }
+          .sp-detail-final-score>strong { font-size:29px; }
 
           .sp-detail-final-score>span {
             font-size:8px;
             text-align:center;
+          }
+
+          .sp-detail-player-stats {
+            grid-template-columns:1fr;
           }
 
           .sp-detail-visits-table th,
