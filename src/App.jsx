@@ -568,6 +568,7 @@ function App() {
         // Formát sa vyberá až po ukončení prihlasovania.
         setup_locked: editingTournament ? (tournamentForm.settings?.setup_locked ?? true) : true,
         registration_closed: editingTournament ? (tournamentForm.settings?.registration_closed ?? false) : false,
+        competition_format_selected: editingTournament ? (tournamentForm.settings?.competition_format_selected ?? false) : false,
       },
       name: tournamentForm.name.trim(),
       club_id: club.id,
@@ -731,9 +732,11 @@ function App() {
         ...(tournament.settings || {}),
         registration_closed: true,
         setup_locked: false,
-        group_count: Math.max(1, Math.min(2, entrants.length)),
+        group_count: Math.max(1, Math.min(Math.ceil(entrants.length / 4), entrants.length)),
         qualifiers_per_group: 2,
+        playoff_enabled: true,
         registered_players_at_setup: entrants.length,
+        competition_format_selected: false,
       };
       const { error } = await supabase
         .from('tournaments')
@@ -745,7 +748,7 @@ function App() {
         item.id === tournament.id ? { ...item, settings: nextSettings } : item
       ));
       setManagingTournamentId(tournament.id);
-      setGroupCount(Math.max(1, Math.min(2, entrants.length)));
+      setGroupCount(Math.max(1, Math.min(Math.ceil(entrants.length / 4), entrants.length)));
       setQualifiersPerGroup('2');
       setMessage(`Prihlasovanie je uzavreté. Turnaj má ${entrants.length} prihlásených hráčov. Teraz nastav herný systém.`);
       await refreshTournamentData();
@@ -757,11 +760,68 @@ function App() {
     }
   }
 
+  async function generateDirectKnockout(tournament) {
+    if (!canManageTournaments || !tournament) return;
+    const entrants = getTournamentRegistrations(tournament.id);
+    if (entrants.length < 2) {
+      setMessage('Na vyraďovací pavúk sú potrební aspoň 2 hráči.');
+      return;
+    }
+    if (tournamentMatches.length || tournamentGroups.length) {
+      setMessage('Turnaj už má vytvorenú štruktúru. Nový pavúk sa nevytvorí, aby sa neprepísali dáta.');
+      return;
+    }
+    if (!window.confirm(`Vytvoriť priamy vyraďovací pavúk pre ${entrants.length} hráčov?`)) return;
+    setStructureBusy(true);
+    try {
+      const draw = shuffled(entrants);
+      const boardCount = Math.max(1, Number(tournament.board_count) || 1);
+      const rows = [];
+      const bracketSize = 2 ** Math.ceil(Math.log2(draw.length));
+      const firstRoundMatches = Math.floor(bracketSize / 2);
+      const byes = bracketSize - draw.length;
+      let cursor = 0;
+      // Najprv zapíšeme voľné postupy, aby do ďalšieho kola postúpilo presne
+      // toľko hráčov, koľko vyžaduje kompletný pavúk.
+      for (let i = 0; i < byes; i++) {
+        const player = draw[cursor++];
+        rows.push({
+          club_id: tournament.club_id, tournament_id: tournament.id, group_id: null,
+          player1_id: player.player_id, player2_id: null, score1: 0, score2: 0,
+          winner_id: player.player_id, status: 'completed', round_number: 1,
+          match_number: rows.length + 1, schedule_wave: 1,
+          board_number: (rows.length % boardCount) + 1,
+        });
+      }
+      while (cursor < draw.length) {
+        const p1 = draw[cursor++];
+        const p2 = draw[cursor++];
+        if (!p1 || !p2) throw new Error('Nesprávny počet hráčov pri zostavovaní pavúka.');
+        rows.push({
+          club_id: tournament.club_id, tournament_id: tournament.id, group_id: null,
+          player1_id: p1.player_id, player2_id: p2.player_id, score1: 0, score2: 0,
+          winner_id: null, status: 'planned', round_number: 1,
+          match_number: rows.length + 1, schedule_wave: 1,
+          board_number: (rows.length % boardCount) + 1,
+        });
+      }
+      if (!rows.length) throw new Error('Nepodarilo sa zostaviť prvé kolo pavúka.');
+      const { error } = await supabase.from('matches').insert(rows);
+      if (error) throw error;
+      setMessage(`Priamy vyraďovací pavúk bol vytvorený. Hráčov: ${draw.length}, voľných postupov: ${byes}.`);
+      await openTournamentStructure(tournament);
+    } catch (error) {
+      setMessage('Vyraďovací pavúk sa nepodarilo vytvoriť: ' + error.message);
+    } finally {
+      setStructureBusy(false);
+    }
+  }
+
   async function generateTournamentGroups(tournament) {
     if (!canManageTournaments || !tournament) return;
     const entrants = getTournamentRegistrations(tournament.id);
-    if (entrants.length < 4) {
-      setMessage('Na vytvorenie skupín sú potrební aspoň 4 prihlásení hráči.');
+    if (entrants.length < 2) {
+      setMessage('Na vytvorenie skupín sú potrební aspoň 2 prihlásení hráči.');
       return;
     }
     const count = Math.max(1, Math.min(Number(groupCount) || 1, entrants.length));
@@ -1252,6 +1312,8 @@ function App() {
     groups_playoff: 'Skupiny + vyraďovací pavúk',
     groups: 'Skupiny bez playoff',
     groups_then_knockout: 'Skupiny + vyraďovací pavúk',
+    league: 'Liga – každý s každým',
+    custom: 'Vlastný kombinovaný systém',
   }[id] || id);
 
   if (!supabaseConfigured || !supabase) {
@@ -1719,12 +1781,12 @@ function App() {
                       else { setManagingTournamentId(null); setTournamentGroups([]); setTournamentMatches([]); }
                     }}>
                       <option value="">Vyber turnaj</option>
-                      {tournaments.filter(t => ['groups_playoff', 'groups_then_knockout', 'round_robin', 'groups'].includes(t.format)).map(t => (
+                      {tournaments.map(t => (
                         <option key={t.id} value={t.id}>{t.name}</option>
                       ))}
                     </select>
-                    {!tournaments.some(t => ['groups_playoff', 'groups_then_knockout', 'round_robin', 'groups'].includes(t.format)) && (
-                      <p className="sp-empty-small">Zatiaľ nemáš vytvorený turnaj vo formáte skupiny alebo každý s každým. Uprav alebo vytvor turnaj s týmto formátom.</p>
+                    {!tournaments.length && (
+                      <p className="sp-empty-small">Zatiaľ nemáš vytvorený žiadny turnaj.</p>
                     )}
                   </div>
                   {managedTournament && (
@@ -1733,7 +1795,7 @@ function App() {
                         <div className="sp-structure-controls">
                           <div className="sp-structure-meta" style={{ gridColumn: '1 / -1' }}>
                             Prihlásení hráči: <strong>{getTournamentRegistrations(managedTournament.id).length}</strong>.
-                            Formát, skupiny a postupujúcich nastavíš až po ukončení prihlasovania.
+                            Po uzavretí prihlasovania vyberieš formát: každý s každým, liga, skupiny, skupiny + playoff, priamy pavúk alebo vlastný kombinovaný systém.
                           </div>
                           <button
                             className="sp-primary"
@@ -1754,8 +1816,9 @@ function App() {
                               const format = e.target.value;
                               const settings = {
                                 ...(managedTournament.settings || {}),
-                                playoff_enabled: format === 'groups_playoff',
-                                group_count: format === 'round_robin' ? 1 : (Number(groupCount) || 2),
+                                playoff_enabled: ['groups_playoff', 'custom'].includes(format),
+                                group_count: format === 'round_robin' || format === 'league' ? 1 : (Number(groupCount) || 2),
+                                competition_format_selected: true,
                               };
                               const { error } = await supabase.from('tournaments').update({ format, settings }).eq('id', managedTournament.id);
                               if (error) setMessage('Systém súťaže sa nepodarilo uložiť: ' + error.message);
@@ -1768,9 +1831,13 @@ function App() {
                             <option value="groups_playoff">Skupiny + playoff</option>
                             <option value="groups">Skupiny bez playoff</option>
                             <option value="round_robin">Každý s každým (jedna skupina)</option>
+                            <option value="league">Liga – každý s každým</option>
+                            <option value="single_elimination">Priamy vyraďovací pavúk</option>
+                            <option value="custom">Vlastný kombinovaný systém (skupiny + playoff)</option>
                           </select>
                         </label>
                       </div>
+                      {managedTournament.format !== 'single_elimination' && (
                       <div className="sp-structure-controls">
                         <label>Počet skupín (1 = každý s každým)
                           <input type="number" min="1" max="32" value={groupCount} onChange={e => setGroupCount(e.target.value)} disabled={!!tournamentGroups.length} />
@@ -1780,13 +1847,22 @@ function App() {
                         </label>
                         <div className="sp-structure-meta">Terče: <strong>{managedTournament.board_count || 1}</strong> · Prihlásení: <strong>{getTournamentRegistrations(managedTournament.id).length}</strong></div>
                       </div>
+                      )}
                       <div className="sp-structure-actions">
-                        <button className="sp-primary" disabled={structureBusy || structureLoading || !!tournamentGroups.length} onClick={() => generateTournamentGroups(managedTournament)}>
-                          {structureBusy ? 'Spracúvam…' : '1. Rozlosovať skupiny'}
-                        </button>
+                        {managedTournament.format === 'single_elimination' ? (
+                          <button className="sp-primary" disabled={structureBusy || structureLoading || !!tournamentMatches.length} onClick={() => generateDirectKnockout(managedTournament)}>
+                            {structureBusy ? 'Spracúvam…' : 'Vytvoriť vyraďovací pavúk'}
+                          </button>
+                        ) : (
+                          <button className="sp-primary" disabled={structureBusy || structureLoading || !!tournamentGroups.length} onClick={() => generateTournamentGroups(managedTournament)}>
+                            {structureBusy ? 'Spracúvam…' : '1. Rozlosovať skupiny'}
+                          </button>
+                        )}
+                        {managedTournament.format !== 'single_elimination' && (
                         <button className="sp-outline" disabled={structureBusy || structureLoading || !tournamentGroups.length || !!tournamentMatches.some(m => m.group_id)} onClick={() => generateGroupMatches(managedTournament)}>
                           2. Vytvoriť zápasy skupín
                         </button>
+                        )}
                         <button className="sp-outline" disabled={structureBusy || structureLoading || managedTournament.format === 'groups' || managedTournament.settings?.playoff_enabled === false || !tournamentMatches.some(m => m.group_id)} onClick={() => generatePlayoff(managedTournament)}>
                           3. Vytvoriť playoff
                         </button>
@@ -1857,7 +1933,7 @@ function App() {
                       </div>
 
                       <h2>{t.name}</h2>
-                      <p className="sp-format">{formatLabel(t.format)}</p>
+                      <p className="sp-format">{t.settings?.setup_locked === true ? 'Formát sa určí po uzavretí prihlasovania' : formatLabel(t.format)}</p>
 
                       <div className="sp-tournament-meta">
                         <span><CalendarDays size={15} /> {t.event_date || 'Dátum neurčený'} {t.start_time?.slice(0, 5) || ''}</span>
