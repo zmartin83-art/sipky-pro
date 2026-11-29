@@ -8,6 +8,8 @@ import Statistics from './Statistics';
 import Members from './Members';
 import Calendar from './Calendar';
 import Training from './Training';
+import { emptyTournament, toDateTimeLocal } from './tournamentConfig';
+import { shuffled } from './tournamentUtils';
 import {
   LayoutDashboard, Users, Trophy, Target, BarChart3, Settings,
   LogOut, Plus, Search, CalendarDays, MapPin, Pencil,
@@ -35,28 +37,6 @@ const STATUS = [
   { id: 'cancelled', label: 'Zrušené', color: 'red', icon: X },
 ];
 
-const emptyTournament = {
-  name: '',
-  game_type: '501',
-  format: 'single_elimination',
-  status: 'planned',
-  event_date: '',
-  start_time: '',
-  registration_opens_at: '',
-  registration_closes_at: '',
-  max_players: 32,
-  entry_fee: 0,
-  location: '',
-  board_count: 8,
-};
-
-function toDateTimeLocal(value) {
-  if (!value) return '';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
-  return local.toISOString().slice(0, 16);
-}
 
 function App() {
   const params = new URLSearchParams(window.location.search);
@@ -109,8 +89,8 @@ function App() {
   const [managingTournamentId, setManagingTournamentId] = useState(null);
   const [tournamentGroups, setTournamentGroups] = useState([]);
   const [tournamentMatches, setTournamentMatches] = useState([]);
-  const [groupCount, setGroupCount] = useState(4);
-  const [qualifiersPerGroup, setQualifiersPerGroup] = useState('');
+  const [groupCount, setGroupCount] = useState(1);
+  const [qualifiersPerGroup, setQualifiersPerGroup] = useState('4');
   const [structureLoading, setStructureLoading] = useState(false);
   const [structureBusy, setStructureBusy] = useState(false);
 
@@ -543,7 +523,9 @@ function App() {
   function openNewTournament() {
     if (!canManageTournaments) return;
     setEditingTournament(null);
-    setTournamentForm(emptyTournament);
+    setTournamentForm({ ...emptyTournament, settings: { ...emptyTournament.settings } });
+    setGroupCount(1);
+    setQualifiersPerGroup('4');
     setShowTournamentForm(true);
   }
 
@@ -555,6 +537,7 @@ function App() {
       name: item.name || '',
       game_type: item.game_type || '501',
       format: item.format || 'single_elimination',
+      settings: { ...emptyTournament.settings, ...(item.settings || {}) },
       status: item.status || 'planned',
       event_date: item.event_date || '',
       start_time: item.start_time?.slice(0, 5) || '',
@@ -565,6 +548,8 @@ function App() {
       location: item.location || '',
       board_count: item.board_count || 8,
     });
+    setGroupCount(Number(item.settings?.group_count ?? (item.format === 'round_robin' ? 1 : 2)));
+    setQualifiersPerGroup(String(item.settings?.qualifiers_per_group ?? 2));
     setShowTournamentForm(true);
   }
 
@@ -576,6 +561,7 @@ function App() {
 
     const payload = {
       ...tournamentForm,
+      settings: { ...emptyTournament.settings, ...(tournamentForm.settings || {}), group_count: Number(tournamentForm.settings?.group_count ?? groupCount), qualifiers_per_group: Number(tournamentForm.settings?.qualifiers_per_group ?? qualifiersPerGroup ?? 0) },
       name: tournamentForm.name.trim(),
       club_id: club.id,
       max_players: tournamentForm.max_players === ''
@@ -711,18 +697,9 @@ function App() {
     if (matchesError) setMessage('Chyba pri načítaní zápasov turnaja: ' + matchesError.message);
     setTournamentMatches(matches || []);
     setTournamentGroups(groups || []);
-    setGroupCount(Math.max(2, (groups || []).length || 4));
-    setQualifiersPerGroup('');
+    setGroupCount(Math.max(1, (groups || []).length || Number(tournament.settings?.group_count) || 1));
+    setQualifiersPerGroup(String(tournament.settings?.qualifiers_per_group ?? ''));
     setStructureLoading(false);
-  }
-
-  function shuffled(items) {
-    const result = [...items];
-    for (let i = result.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [result[i], result[j]] = [result[j], result[i]];
-    }
-    return result;
   }
 
   async function generateTournamentGroups(tournament) {
@@ -732,12 +709,14 @@ function App() {
       setMessage('Na vytvorenie skupín sú potrební aspoň 4 prihlásení hráči.');
       return;
     }
-    const count = Math.max(2, Math.min(Number(groupCount) || 2, entrants.length));
+    const count = Math.max(1, Math.min(Number(groupCount) || 1, entrants.length));
     if (tournamentGroups.length || tournamentMatches.length) {
       setMessage('Turnaj už má vytvorenú štruktúru. Najskôr ju treba bezpečne vyhodnotiť; automatické prepísanie zápasov je zablokované.');
       return;
     }
-    if (!window.confirm(`Vytvoriť ${count} skupiny pre ${entrants.length} hráčov? Hráči budú náhodne rozdelení.`)) return;
+    const drawMethod = tournament.settings?.draw_method || 'random';
+    if (!window.confirm(`Vytvoriť ${count} ${count === 1 ? 'skupinu' : 'skupiny'} pre ${entrants.length} hráčov? Spôsob rozdelenia: ${drawMethod === 'manual' ? 'ručne zatiaľ nie je podporované' : drawMethod === 'ranking' ? 'podľa rebríčka (náhodné rozdelenie zatiaľ)' : 'náhodne'}.`)) return;
+    if (drawMethod === 'manual' || drawMethod === 'ranking') { setMessage('Tento spôsob rozdelenia ešte nie je implementovaný. Zvoľ zatiaľ náhodné rozlosovanie.'); return; }
     setStructureBusy(true);
     try {
       const createdGroups = [];
@@ -798,7 +777,8 @@ function App() {
         if (roundRobin.length % 2) roundRobin.push(null);
         const n = roundRobin.length;
         let wave = 1;
-        for (let round = 0; round < n - 1; round++) {
+        const repeatCount = Math.max(1, Math.min(2, Number(tournament.settings?.matches_per_pair) || 1));
+        for (let round = 0; round < (n - 1) * repeatCount; round++) {
           for (let i = 0; i < n / 2; i++) {
             const a = roundRobin[i];
             const b = roundRobin[n - 1 - i];
@@ -861,7 +841,8 @@ function App() {
 
   async function generatePlayoff(tournament) {
     if (!canManageTournaments || !tournament || !tournamentGroups.length) return;
-    const qualifiers = Number(qualifiersPerGroup);
+    if (tournament.settings?.playoff_enabled === false) { setMessage('Pre tento turnaj je playoff vypnuté.'); return; }
+    const qualifiers = Number(qualifiersPerGroup || tournament.settings?.qualifiers_per_group);
     if (!Number.isInteger(qualifiers) || qualifiers < 1 || qualifiers > 8) {
       setMessage('Najskôr zadaj platný počet postupujúcich z každej skupiny (1 až 8).');
       return;
@@ -883,23 +864,26 @@ function App() {
       setMessage('Niektorá skupina nemá dostatok hráčov pre zvolený počet postupujúcich.');
       return;
     }
-    const seeds = [];
+    const qualifiedByRank = [];
     for (let rank = 0; rank < qualifiers; rank++) {
       for (let i = 0; i < standings.length; i++) {
         const sourceIndex = rank % 2 === 0 ? i : (standings.length - 1 - i);
         const row = standings[sourceIndex]?.rows[rank];
-        if (row) seeds.push(row);
+        if (row) qualifiedByRank.push(row);
       }
     }
-    if (qualifiers === 2 && standings.length >= 2) {
-      const crossSeeded = [];
-      for (let i = 0; i < standings.length; i++) {
-        const winner = standings[i].rows[0];
-        const runnerUp = standings[(i + 1) % standings.length].rows[1];
-        if (winner) crossSeeded.push(winner);
-        if (runnerUp) crossSeeded.push(runnerUp);
-      }
-      seeds.splice(0, seeds.length, ...crossSeeded);
+    let seeds = qualifiedByRank;
+    // Pri jednej skupine nasadíme pavúk klasicky: 1. vs 4., 2. vs 3. (pri 8/16 obdobne).
+    if (standings.length === 1 && qualifiedByRank.length >= 2 && (qualifiedByRank.length & (qualifiedByRank.length - 1)) === 0) {
+      const bracketOrder = size => {
+        let order = [1, 2];
+        while (order.length < size) {
+          const nextSize = order.length * 2;
+          order = order.flatMap(seed => [seed, nextSize + 1 - seed]);
+        }
+        return order;
+      };
+      seeds = bracketOrder(qualifiedByRank.length).map(seed => qualifiedByRank[seed - 1]);
     }
     if (seeds.length < 2 || (seeds.length & (seeds.length - 1)) !== 0) {
       setMessage(`Počet postupujúcich (${seeds.length}) musí byť mocninou dvoch. Uprav počet skupín alebo postupujúcich na skupinu.`);
@@ -1211,6 +1195,7 @@ function App() {
     single_elimination: 'Vyraďovací pavúk',
     round_robin: 'Každý s každým',
     groups_playoff: 'Skupiny + vyraďovací pavúk',
+    groups: 'Skupiny bez playoff',
     groups_then_knockout: 'Skupiny + vyraďovací pavúk',
   }[id] || id);
 
@@ -1679,22 +1664,22 @@ function App() {
                       else { setManagingTournamentId(null); setTournamentGroups([]); setTournamentMatches([]); }
                     }}>
                       <option value="">Vyber turnaj</option>
-                      {tournaments.filter(t => ['groups_playoff', 'groups_then_knockout', 'round_robin'].includes(t.format)).map(t => (
+                      {tournaments.filter(t => ['groups_playoff', 'groups_then_knockout', 'round_robin', 'groups'].includes(t.format)).map(t => (
                         <option key={t.id} value={t.id}>{t.name}</option>
                       ))}
                     </select>
-                    {!tournaments.some(t => ['groups_playoff', 'groups_then_knockout', 'round_robin'].includes(t.format)) && (
+                    {!tournaments.some(t => ['groups_playoff', 'groups_then_knockout', 'round_robin', 'groups'].includes(t.format)) && (
                       <p className="sp-empty-small">Zatiaľ nemáš vytvorený turnaj vo formáte skupiny alebo každý s každým. Uprav alebo vytvor turnaj s týmto formátom.</p>
                     )}
                   </div>
                   {managedTournament && (
                     <>
                       <div className="sp-structure-controls">
-                        <label>Počet skupín
-                          <input type="number" min="2" max="32" value={groupCount} onChange={e => setGroupCount(e.target.value)} disabled={!!tournamentGroups.length} />
+                        <label>Počet skupín (1 = každý s každým)
+                          <input type="number" min="1" max="32" value={groupCount} onChange={e => setGroupCount(e.target.value)} disabled={!!tournamentGroups.length} />
                         </label>
                         <label>Postupujúcich z každej skupiny
-                          <input type="number" min="1" max="8" placeholder="Zadaj počet" value={qualifiersPerGroup} onChange={e => setQualifiersPerGroup(e.target.value)} />
+                          <input type="number" min="1" max="64" placeholder="Zadaj počet" value={qualifiersPerGroup} onChange={e => setQualifiersPerGroup(e.target.value)} />
                         </label>
                         <div className="sp-structure-meta">Terče: <strong>{managedTournament.board_count || 1}</strong> · Prihlásení: <strong>{getTournamentRegistrations(managedTournament.id).length}</strong></div>
                       </div>
@@ -1705,7 +1690,7 @@ function App() {
                         <button className="sp-outline" disabled={structureBusy || structureLoading || !tournamentGroups.length || !!tournamentMatches.some(m => m.group_id)} onClick={() => generateGroupMatches(managedTournament)}>
                           2. Vytvoriť zápasy skupín
                         </button>
-                        <button className="sp-outline" disabled={structureBusy || structureLoading || !tournamentMatches.some(m => m.group_id)} onClick={() => generatePlayoff(managedTournament)}>
+                        <button className="sp-outline" disabled={structureBusy || structureLoading || managedTournament.format === 'groups' || managedTournament.settings?.playoff_enabled === false || !tournamentMatches.some(m => m.group_id)} onClick={() => generatePlayoff(managedTournament)}>
                           3. Vytvoriť playoff
                         </button>
                         <button className="sp-outline" disabled={structureBusy || structureLoading || !tournamentMatches.some(m => !m.group_id)} onClick={() => advancePlayoff(managedTournament)}>
@@ -2132,13 +2117,50 @@ function App() {
 
               <label>
                 Formát
-                <select value={tournamentForm.format} onChange={e => setTournamentForm({ ...tournamentForm, format: e.target.value })}>
-                  <option value="single_elimination">Vyraďovací pavúk</option>
-                  <option value="round_robin">Každý s každým</option>
-                  <option value="groups_playoff">Skupiny + pavúk</option>
+                <select value={tournamentForm.format} onChange={e => {
+                  const format = e.target.value;
+                  setTournamentForm({ ...tournamentForm, format, settings: { ...emptyTournament.settings, ...(tournamentForm.settings || {}), group_count: format === 'round_robin' ? 1 : (tournamentForm.settings?.group_count || 2), playoff_enabled: format === 'groups_playoff' } });
+                  setGroupCount(format === 'round_robin' ? 1 : 2);
+                }}>
+                  <option value="single_elimination">Iba vyraďovací pavúk</option>
+                  <option value="round_robin">Každý s každým (jedna skupina)</option>
+                  <option value="groups">Skupiny bez playoff</option>
+                  <option value="groups_playoff">Skupiny + playoff</option>
                 </select>
               </label>
 
+              <label>
+                Herné pravidlá
+                <select value={tournamentForm.settings?.game_rule || 'double_out'} onChange={e => setTournamentForm({ ...tournamentForm, settings: { ...emptyTournament.settings, ...(tournamentForm.settings || {}), game_rule: e.target.value } })}>
+                  <option value="double_out">Double Out</option>
+                  <option value="single_out">Single Out</option>
+                  <option value="master_out">Master Out</option>
+                </select>
+              </label>
+              <label>
+                Legov na zápas
+                <input type="number" min="1" max="99" value={tournamentForm.settings?.legs_per_match ?? 3} onChange={e => setTournamentForm({ ...tournamentForm, settings: { ...emptyTournament.settings, ...(tournamentForm.settings || {}), legs_per_match: Number(e.target.value) } })} />
+              </label>
+              <label>
+                Setov na zápas
+                <input type="number" min="1" max="99" value={tournamentForm.settings?.sets_per_match ?? 1} onChange={e => setTournamentForm({ ...tournamentForm, settings: { ...emptyTournament.settings, ...(tournamentForm.settings || {}), sets_per_match: Number(e.target.value) } })} />
+              </label>
+              {(tournamentForm.format === 'groups' || tournamentForm.format === 'groups_playoff' || tournamentForm.format === 'round_robin') && <>
+                <label>
+                  Počet skupín
+                  <input type="number" min="1" max="32" value={tournamentForm.format === 'round_robin' ? 1 : (tournamentForm.settings?.group_count ?? 2)} disabled={tournamentForm.format === 'round_robin'} onChange={e => { const value = Math.max(1, Number(e.target.value) || 1); setGroupCount(value); setTournamentForm({ ...tournamentForm, settings: { ...emptyTournament.settings, ...(tournamentForm.settings || {}), group_count: value } }); }} />
+                </label>
+                <label>
+                  Zápasy každý s každým
+                  <select value={String(tournamentForm.settings?.matches_per_pair ?? 1)} onChange={e => setTournamentForm({ ...tournamentForm, settings: { ...emptyTournament.settings, ...(tournamentForm.settings || {}), matches_per_pair: Number(e.target.value) } })}>
+                    <option value="1">Jedenkrát</option><option value="2">Dvakrát</option>
+                  </select>
+                </label>
+                {tournamentForm.format === 'groups_playoff' && <label>
+                  Postupujúcich z každej skupiny
+                  <input type="number" min="1" max="32" value={tournamentForm.settings?.qualifiers_per_group ?? 2} onChange={e => { setQualifiersPerGroup(e.target.value); setTournamentForm({ ...tournamentForm, settings: { ...emptyTournament.settings, ...(tournamentForm.settings || {}), qualifiers_per_group: Number(e.target.value) } }); }} />
+                </label>}
+              </>}
               <label>
                 Stav
                 <select value={tournamentForm.status} onChange={e => setTournamentForm({ ...tournamentForm, status: e.target.value })}>
