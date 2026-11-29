@@ -1297,7 +1297,7 @@ function App() {
     const myRegistrationFor = tournament => registrations.find(r => r.tournament_id === tournament.id && ['registered', 'confirmed', 'waitlist'].includes(r.status));
     const openTournaments = tournaments.filter(t => ['planned', 'ongoing'].includes(String(t.status || '').toLowerCase()));
     return (
-      <div className="sp-app">
+      <div className="sp-app sp-standalone-app">
         <aside className="sp-sidebar">
           <div className="sp-brand"><div className="sp-brand-mark">SP</div><div><strong>ŠÍPKY <span>PRO</span></strong><small>HRÁČSKE PROSTREDIE</small></div></div>
           <div className="sp-club"><span>REŽIM ÚČTU</span><strong>Samostatný hráč</strong></div>
@@ -2786,6 +2786,93 @@ function App() {
           .sp-fixture span,.sp-fixture small { grid-column:1/-1; }
           .sp-structure-actions>* { width:100%; }
         }
+
+
+        /* Samostatny hrac – samostatny vizualny system bez zasahu do klubovej casti */
+        .sp-standalone-app {
+          --sa-bg:#080f1d; --sa-card:#111d30; --sa-card2:#17263d;
+          --sa-line:rgba(148,163,184,.16); --sa-accent:#a78bfa; --sa-cyan:#67e8f9;
+          background:radial-gradient(ellipse at 82% -10%,rgba(124,58,237,.22),transparent 38%),#080f1d;
+          color:#f8fafc; min-height:100vh;
+        }
+        .sp-standalone-app .sp-sidebar {background:rgba(8,15,29,.96);border-color:var(--sa-line);padding:26px 18px;}
+        .sp-standalone-app .sp-brand {border-color:var(--sa-line);padding-bottom:24px;}
+        .sp-standalone-app .sp-brand-mark {background:linear-gradient(135deg,#7c3aed,#2563eb);box-shadow:0 8px 28px #7c3aed55;color:white;font-weight:900;}
+        .sp-standalone-app .sp-brand strong {letter-spacing:.08em;font-size:15px;}
+        .sp-standalone-app .sp-brand strong span {color:#a78bfa;}
+        .sp-standalone-app .sp-brand small,.sp-standalone-app .sp-club span {color:#94a3b8;letter-spacing:.13em;font-size:9px;}
+        .sp-standalone-app .sp-club {margin:22px 4px;padding:14px;border:1px solid var(--sa-line);border-radius:14px;background:#111d30;}
+        .sp-standalone-app .sp-club strong {display:block;margin-top:6px;font-size:14px;color:#e2e8f0;}
+        .sp-standalone-app .sp-sidebar nav {gap:7px;}
+        .sp-standalone-app .sp-sidebar nav button {border:1px solid transparent;border-radius:12px;padding:13px 14px;color:#aebbd0;transition:.2s;}
+        .sp-standalone-app .sp-sidebar nav button.selected,.sp-standalone-app .sp-sidebar nav button:hover {background:linear-gradient(100deg,#6d28d933,#2563eb18);border-color:#8b5cf655;color:#fff;}
+        .sp-standalone-app .sp-sidebar-bottom {border-top:1px solid var(--sa-line);padding-top:18px;}
+        .sp-standalone-app .sp-sidebar-bottom button {border:0;background:transparent;color:#cbd5e1;padding:10px 8px;}
+        .sp-standalone-app .sp-main {min-width:0;flex:1;}
+        .sp-standalone-app .sp-topbar {height:66px;background:rgba(8,15,29,.72);border-bottom:1px solid var(--sa-line);backdrop-filter:blur(16px);padding:0 clamp(18px,4vw,54px);}
+        .sp-standalone-app .sp-topbar strong {letter-spacing:.12em;font-size:11px;color:#c4b5fd;}
+        .sp-standalone-app .sp-topbar span {font-size:12px;color:#94a3b8;}
+        .sp-standalone-app .sp-content {width:min(1120px,100%);margin:0 auto;padding:38px clamp(16px,4vw,52px) 64px;}
+        .sp-standalone-app .sp-page-title {margin-bottom:24px;}
+        .sp-standalone-app .sp-kicker {color:#a78bfa;font-size:10px;font-weight:800;letter-spacing:.16em;}
+        .sp-standalone-app .sp-page-title h1 {font-size:clamp(27px,4vw,38px);line-height:1.12;margin:9px 0;color:#fff;letter-spacing:-.04em;}
+        .sp-standalone-app .sp-page-title p,.sp-standalone-app .sp-panel p {color:#9eacc1;line-height:1.6;font-size:13px;}
+        .sp-standalone-app .sp-panel {background:linear-gradient(145deg,rgba(23,38,61,.96),rgba(15,27,45,.96));border:1px solid var(--sa-line);border-radius:20px;padding:24px;box-shadow:0 18px 48px rgba(0,0,0,.18);}
+        .sp-standalone-app .sp-panel h2 {font-size:20px;letter-spacing:-.025em;margin:8px 0 10px;color:#fff;}
+        .sp-standalone-app .sp-overview-grid {display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:14px;}
+        .sp-standalone-app .sp-overview-grid .sp-panel {min-height:160px;position:relative;overflow:hidden;}
+        .sp-standalone-app .sp-overview-grid .sp-panel:first-child {background:radial-gradient(circle at 100% 0%,#7c3aed44,transparent 48%),linear-gradient(145deg,#1c2b48,#111d30);}
+        .sp-standalone-app .sp-overview-grid .sp-panel h2 {font-size:26px;margin-top:14px;}
+        .sp-standalone-app .sp-overview-grid .sp-panel:not(:first-child) h2 {font-size:34px;color:#c4b5fd;}
+        .sp-standalone-app .sp-add-form {display:flex;gap:10px;flex-wrap:wrap;margin-top:22px;}
+        .sp-standalone-app .sp-add-form input {min-width:190px;flex:1;background:#0b1526;border:1px solid #334155;border-radius:12px;padding:14px 15px;color:#fff;outline:none;}
+        .sp-standalone-app .sp-add-form input:focus {border-color:#8b5cf6;box-shadow:0 0 0 3px #8b5cf622;}
+        .sp-standalone-app .sp-primary {border:0!important;border-radius:12px!important;background:linear-gradient(110deg,#7c3aed,#4f46e5)!important;color:#fff!important;font-weight:750;padding:13px 19px!important;box-shadow:0 8px 22px #6d28d933;}
+        .sp-standalone-app .sp-primary:disabled {opacity:.48;box-shadow:none;}
+        .sp-standalone-app .sp-tournament-list {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:16px;}
+        .sp-standalone-app .sp-tournament-card {background:#0c1728;border:1px solid var(--sa-line);border-radius:16px;padding:19px;min-width:0;transition:transform .2s,border-color .2s;}
+        .sp-standalone-app .sp-tournament-card:hover {transform:translateY(-2px);border-color:#8b5cf677;}
+        .sp-standalone-app .sp-tournament-card-top {display:flex;flex-direction:column;align-items:flex-start;gap:10px;}
+        .sp-standalone-app .sp-tournament-card-top strong {font-size:17px;color:#fff;}
+        .sp-standalone-app .sp-status {background:#7c3aed22;color:#c4b5fd;border:1px solid #8b5cf644;border-radius:30px;padding:5px 9px;font-size:10px;font-weight:750;}
+        .sp-standalone-app .sp-tournament-meta {display:flex;flex-wrap:wrap;gap:9px 14px;margin:16px 0;color:#aebbd0;font-size:12px;}
+        .sp-standalone-app .sp-tournament-meta span {display:flex;align-items:center;gap:6px;}
+        .sp-standalone-app .sp-tournament-card>p {font-size:12px;color:#94a3b8;margin:0 0 16px;}
+        .sp-standalone-app .sp-outline {border:1px solid #64748b66;border-radius:11px;background:#17263d;color:#e2e8f0;padding:10px 13px;font-weight:650;}
+        .sp-standalone-app .sp-registered-badge,.sp-standalone-app .sp-waiting-badge {display:inline-flex;border-radius:30px;padding:7px 11px;font-size:11px;font-weight:750;background:#064e3b55;color:#6ee7b7;border:1px solid #10b98155;}
+        .sp-standalone-app .sp-waiting-badge {background:#78350f55;color:#fcd34d;border-color:#f59e0b55;}
+        .sp-standalone-app .sp-list-row {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px 14px;padding:15px 0;border-bottom:1px solid var(--sa-line);align-items:center;}
+        .sp-standalone-app .sp-list-row strong {color:#e2e8f0;font-size:13px;}
+        .sp-standalone-app .sp-list-row span {color:#c4b5fd;font-weight:800;}
+        .sp-standalone-app .sp-list-row small {grid-column:1/-1;color:#94a3b8;font-size:11px;}
+        .sp-standalone-app .sp-empty {color:#94a3b8;background:#0b1526;border:1px dashed #47556988;border-radius:13px;padding:20px;text-align:center;font-size:13px;}
+        .sp-standalone-app .sp-notice {margin-bottom:18px;border:1px solid #8b5cf655;background:#7c3aed1c;color:#ddd6fe;padding:13px 16px;border-radius:12px;font-size:13px;}
+        @media(max-width:760px) {
+          .sp-standalone-app {display:block;padding-bottom:76px;}
+          .sp-standalone-app .sp-sidebar {position:fixed;z-index:50;left:0;right:0;bottom:0;top:auto;width:100%;min-height:0;height:72px;padding:7px 12px calc(7px + env(safe-area-inset-bottom));display:block;border-right:0;border-top:1px solid #64748b55;background:rgba(8,15,29,.97);backdrop-filter:blur(18px);}
+          .sp-standalone-app .sp-sidebar .sp-brand,.sp-standalone-app .sp-sidebar .sp-club,.sp-standalone-app .sp-sidebar-bottom {display:none;}
+          .sp-standalone-app .sp-sidebar nav {height:100%;display:grid;grid-template-columns:repeat(3,1fr);gap:5px;}
+          .sp-standalone-app .sp-sidebar nav button {display:flex;flex-direction:column;justify-content:center;align-items:center;gap:4px;padding:5px 2px;font-size:10px;border-radius:10px;}
+          .sp-standalone-app .sp-sidebar nav button svg {width:19px;height:19px;}
+          .sp-standalone-app .sp-topbar {height:54px;padding:0 17px;}
+          .sp-standalone-app .sp-topbar span {max-width:52%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;}
+          .sp-standalone-app .sp-content {padding:25px 14px 30px;}
+          .sp-standalone-app .sp-page-title {margin-bottom:18px;}
+          .sp-standalone-app .sp-page-title h1 {font-size:29px;}
+          .sp-standalone-app .sp-panel {padding:17px;border-radius:16px;}
+          .sp-standalone-app .sp-overview-grid {grid-template-columns:1fr 1fr;gap:10px;}
+          .sp-standalone-app .sp-overview-grid .sp-panel {min-height:135px;padding:15px;}
+          .sp-standalone-app .sp-overview-grid .sp-panel:first-child {grid-column:1/-1;min-height:145px;}
+          .sp-standalone-app .sp-overview-grid .sp-panel h2 {font-size:22px;}
+          .sp-standalone-app .sp-overview-grid .sp-panel:not(:first-child) h2 {font-size:30px;}
+          .sp-standalone-app .sp-tournament-list {grid-template-columns:1fr;gap:11px;}
+          .sp-standalone-app .sp-tournament-card {padding:16px;}
+          .sp-standalone-app .sp-tournament-card .sp-primary {width:100%;}
+          .sp-standalone-app .sp-add-form {flex-direction:column;}
+          .sp-standalone-app .sp-add-form input,.sp-standalone-app .sp-add-form button {width:100%;min-width:0;}
+          .sp-standalone-app #standalone-tournaments,.sp-standalone-app #standalone-matches {scroll-margin-top:15px;}
+        }
+
       `}</style>
     </div>
   );
