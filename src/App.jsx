@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase, supabaseConfigured } from './supabase';
 import LiveScore from './LiveScore';
 import PublicMatch from './PublicMatch';
+import TournamentPublic from './TournamentPublic';
 import TabletMode from './TabletMode';
 import Statistics from './Statistics';
 import Members from './Members';
@@ -61,6 +62,7 @@ function toDateTimeLocal(value) {
 function App() {
   const params = new URLSearchParams(window.location.search);
   const watchToken = params.get('watch');
+  const initialTournamentId = params.get('tournament');
   const inviteToken = params.get('invite');
   const tabletMode = params.get('tablet') === '1';
   const invitationProcessed = useRef(false);
@@ -74,6 +76,7 @@ function App() {
   const [authBusy, setAuthBusy] = useState(false);
 
   const [page, setPage] = useState('Prehľad');
+  const [publicTournamentId, setPublicTournamentId] = useState(initialTournamentId);
   const [club, setClub] = useState(null);
   const [role, setRole] = useState('viewer');
   const [players, setPlayers] = useState([]);
@@ -112,7 +115,7 @@ function App() {
   const [structureBusy, setStructureBusy] = useState(false);
 
   const canManagePlayers = role === 'admin' || role === 'owner';
-  const canManageTournaments = role === 'admin' || role === 'owner' || role === 'organizer';
+  const canManageTournaments = role === 'admin' || role === 'owner';
 
   useEffect(() => {
     if (!supabase) {
@@ -479,11 +482,12 @@ function App() {
     setBusy(false);
   }
 
-  // Databáza povoľuje stavy confirmed, waitlist a cancelled.
-  // Do skupín a kapacity preto počítame iba potvrdené registrácie.
+  // Oprava: medzi prihlásených sa započítajú oba platné stavy.
   function getTournamentRegistrations(tournamentId) {
     return registrations.filter(
-      r => r.tournament_id === tournamentId && r.status === 'confirmed'
+      r =>
+        r.tournament_id === tournamentId &&
+        ['registered', 'confirmed'].includes(r.status)
     );
   }
 
@@ -493,13 +497,13 @@ function App() {
     );
   }
 
-  // Hráč vidí potvrdenú registráciu alebo miesto na čakacej listine.
+  // Oprava: hráč uvidí svoju registráciu aj v stave confirmed.
   function getMyRegistration(tournamentId) {
     return registrations.find(
       r =>
         r.tournament_id === tournamentId &&
         r.players?.user_id === session?.user?.id &&
-        ['confirmed', 'waitlist'].includes(r.status)
+        ['registered', 'confirmed', 'waitlist'].includes(r.status)
     );
   }
 
@@ -567,50 +571,6 @@ function App() {
   }
 
   const managedTournament = tournaments.find(t => t.id === managingTournamentId) || null;
-
-  function getTournamentFinalRanking(matches) {
-    const playoff = (matches || [])
-      .filter(match => !match.group_id)
-      .sort((a, b) => Number(a.round_number) - Number(b.round_number) || Number(a.match_number) - Number(b.match_number));
-
-    if (!playoff.length) return null;
-
-    const rounds = [...new Set(playoff.map(match => Number(match.round_number)).filter(Number.isFinite))].sort((a, b) => a - b);
-    const finalRound = rounds[rounds.length - 1];
-    const finalMatches = playoff.filter(match => Number(match.round_number) === finalRound);
-    const isFinished = match => ['completed', 'finished'].includes(String(match.status || '').toLowerCase()) && !!match.winner_id;
-
-    if (!finalMatches.length || !finalMatches.every(isFinished)) return null;
-
-    const getPlayerName = playerId => players.find(player => String(player.id) === String(playerId))?.name || 'Neznámy hráč';
-    const getLoserId = match => String(match.winner_id) === String(match.player1_id) ? match.player2_id : match.player1_id;
-
-    if (finalMatches.length === 2) {
-      const previousRound = finalRound - 1;
-      const previousMatches = playoff.filter(match => Number(match.round_number) === previousRound);
-      if (previousMatches.length !== 2) return null;
-
-      const ordered = [...finalMatches].sort((a, b) => Number(a.match_number) - Number(b.match_number));
-      const finalMatch = ordered[0];
-      const bronzeMatch = ordered[1];
-      return [
-        { place: 1, name: getPlayerName(finalMatch.winner_id), medal: '🥇', label: 'Víťaz turnaja' },
-        { place: 2, name: getPlayerName(getLoserId(finalMatch)), medal: '🥈', label: 'Finalista' },
-        { place: 3, name: getPlayerName(bronzeMatch.winner_id), medal: '🥉', label: 'Víťaz zápasu o 3. miesto' },
-        { place: 4, name: getPlayerName(getLoserId(bronzeMatch)), medal: '4.', label: 'Porazený v zápase o 3. miesto' },
-      ];
-    }
-
-    if (finalMatches.length === 1) {
-      const finalMatch = finalMatches[0];
-      return [
-        { place: 1, name: getPlayerName(finalMatch.winner_id), medal: '🥇', label: 'Víťaz turnaja' },
-        { place: 2, name: getPlayerName(getLoserId(finalMatch)), medal: '🥈', label: 'Finalista' },
-      ];
-    }
-
-    return null;
-  }
 
   async function openTournamentStructure(tournament) {
     setManagingTournamentId(tournament.id);
@@ -709,16 +669,13 @@ function App() {
         let roundRobin = [...item.players];
         if (roundRobin.length % 2) roundRobin.push(null);
         const n = roundRobin.length;
+        let wave = 1;
         for (let round = 0; round < n - 1; round++) {
           for (let i = 0; i < n / 2; i++) {
             const a = roundRobin[i];
             const b = roundRobin[n - 1 - i];
             if (a && b) {
               globalMatch++;
-              // Rozdeľujeme zápasy do globálnych časových vĺn, aby sa
-              // na tom istom terči nehrali dva zápasy súčasne.
-              const scheduleWave = Math.ceil(globalMatch / boardCount);
-              const boardNumber = ((globalMatch - 1) % boardCount) + 1;
               rows.push({
                 club_id: tournament.club_id,
                 tournament_id: tournament.id,
@@ -730,9 +687,10 @@ function App() {
                 status: 'planned',
                 round_number: round + 1,
                 match_number: globalMatch,
-                schedule_wave: scheduleWave,
-                board_number: boardNumber,
+                schedule_wave: wave,
+                board_number: ((wave - 1) % boardCount) + 1,
               });
+              wave++;
             }
           }
           roundRobin = [roundRobin[0], roundRobin[n - 1], ...roundRobin.slice(1, n - 1)];
@@ -896,30 +854,10 @@ function App() {
         return;
       }
 
-      // Dvojica zápasov v poslednom kole predstavuje finále a zápas o 3. miesto,
-      // ak predchádzajúce kolo obsahovalo dve semifinále.
-      const previousRound = lastRound - 1;
-      const previousRoundMatches = playoff.filter(m => Number(m.round_number) === previousRound);
-      const isFinalAndBronzeRound = current.length === 2 && previousRoundMatches.length === 2;
-
-      if (isFinalAndBronzeRound) {
-        const finalMatch = current.find(m => Number(m.match_number) < Number(current[1].match_number)) || current[0];
-        const bronzeMatch = current.find(m => m.id !== finalMatch.id) || current[1];
-        const champion = players.find(p => String(p.id) === String(finalMatch.winner_id));
-        const finalist = players.find(p => String(p.id) === String(finalMatch.winner_id === finalMatch.player1_id ? finalMatch.player2_id : finalMatch.player1_id));
-        const third = players.find(p => String(p.id) === String(bronzeMatch.winner_id));
-        const fourth = players.find(p => String(p.id) === String(bronzeMatch.winner_id === bronzeMatch.player1_id ? bronzeMatch.player2_id : bronzeMatch.player1_id));
-        setMessage(`Turnaj je ukončený. Poradie: 1. ${champion?.name || 'víťaz finále'}, 2. ${finalist?.name || 'finalista'}, 3. ${third?.name || 'víťaz zápasu o 3. miesto'}, 4. ${fourth?.name || 'porazený zápasu o 3. miesto'}.`);
-        return;
-      }
-
-      // Pri dvojčlennom pavúku nie je možné vytvoriť samostatný zápas o bronz.
+      // Finále je posledný jediný zápas pavúka.
       if (current.length === 1) {
-        const finalWinner = players.find(p => String(p.id) === String(current[0].winner_id));
-        const finalLoserId = String(current[0].winner_id) === String(current[0].player1_id)
-          ? current[0].player2_id : current[0].player1_id;
-        const finalLoser = players.find(p => String(p.id) === String(finalLoserId));
-        setMessage(`Turnaj je ukončený. Poradie: 1. ${finalWinner?.name || 'víťaz finále'}, 2. ${finalLoser?.name || 'finalista'}.`);
+        const finalWinner = players.find(p => p.id === current[0].winner_id);
+        setMessage(`Turnaj je ukončený. Víťazom playoff je ${finalWinner?.name || 'víťaz finále'}.`);
         return;
       }
 
@@ -930,8 +868,9 @@ function App() {
         return;
       }
 
-      const orderedCurrent = [...current].sort((a, b) => Number(a.match_number) - Number(b.match_number));
-      const winners = orderedCurrent.map(m => m.winner_id);
+      const winners = current
+        .sort((a, b) => Number(a.match_number) - Number(b.match_number))
+        .map(m => m.winner_id);
 
       if (winners.length < 2 || winners.length % 2 !== 0) {
         throw new Error('Počet postupujúcich nie je správny pre vytvorenie ďalšieho kola. Skontroluj pavúk.');
@@ -941,59 +880,22 @@ function App() {
       const firstMatchNumber = Math.max(0, ...playoff.map(m => Number(m.match_number) || 0)) + 1;
       const rows = [];
 
-      if (orderedCurrent.length === 2) {
-        // Semifinalisti, ktorí prehrali, nastúpia v samostatnom zápase o 3. miesto.
-        const losers = orderedCurrent.map(match =>
-          String(match.winner_id) === String(match.player1_id) ? match.player2_id : match.player1_id
-        );
+      for (let i = 0; i < winners.length; i += 2) {
         rows.push({
           club_id: tournament.club_id,
           tournament_id: tournament.id,
           group_id: null,
-          player1_id: winners[0],
-          player2_id: winners[1],
+          player1_id: winners[i],
+          player2_id: winners[i + 1],
           score1: 0,
           score2: 0,
           winner_id: null,
           status: 'planned',
           round_number: nextRound,
-          match_number: firstMatchNumber,
+          match_number: firstMatchNumber + i / 2,
           schedule_wave: nextRound,
-          board_number: 1,
+          board_number: ((i / 2) % boardCount) + 1,
         });
-        rows.push({
-          club_id: tournament.club_id,
-          tournament_id: tournament.id,
-          group_id: null,
-          player1_id: losers[0],
-          player2_id: losers[1],
-          score1: 0,
-          score2: 0,
-          winner_id: null,
-          status: 'planned',
-          round_number: nextRound,
-          match_number: firstMatchNumber + 1,
-          schedule_wave: nextRound,
-          board_number: Math.min(2, boardCount),
-        });
-      } else {
-        for (let i = 0; i < winners.length; i += 2) {
-          rows.push({
-            club_id: tournament.club_id,
-            tournament_id: tournament.id,
-            group_id: null,
-            player1_id: winners[i],
-            player2_id: winners[i + 1],
-            score1: 0,
-            score2: 0,
-            winner_id: null,
-            status: 'planned',
-            round_number: nextRound,
-            match_number: firstMatchNumber + i / 2,
-            schedule_wave: nextRound,
-            board_number: ((i / 2) % boardCount) + 1,
-          });
-        }
       }
 
       const { error } = await supabase.from('matches').insert(rows);
@@ -1178,6 +1080,29 @@ function App() {
     cancelled: 'Zrušený',
   }[id] || id);
 
+  function openPublicTournament(tournamentId) {
+    const url = new URL(window.location.href);
+    url.searchParams.set('tournament', tournamentId);
+    window.history.pushState({}, '', url.toString());
+    setPublicTournamentId(tournamentId);
+  }
+
+  function closePublicTournament() {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('tournament');
+    window.history.pushState({}, '', url.pathname + url.search + url.hash);
+    setPublicTournamentId(null);
+  }
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const url = new URL(window.location.href);
+      setPublicTournamentId(url.searchParams.get('tournament'));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
   const formatLabel = id => ({
     single_elimination: 'Vyraďovací pavúk',
     round_robin: 'Každý s každým',
@@ -1277,6 +1202,15 @@ function App() {
   }
 
   const activePlayers = players.filter(p => p.active);
+
+  if (publicTournamentId) {
+    return (
+      <TournamentPublic
+        tournamentId={publicTournamentId}
+        onBack={closePublicTournament}
+      />
+    );
+  }
 
   if (tabletMode) {
     return (
@@ -1600,39 +1534,13 @@ function App() {
                           {tournamentMatches.some(m => !m.group_id) && (
                             <div className="sp-group-block">
                               <div className="sp-group-title"><h3>Playoff pavúk</h3><span>{tournamentMatches.filter(m => !m.group_id).length} pozícií</span></div>
-                              {[...new Set(tournamentMatches.filter(m => !m.group_id).map(m => Number(m.round_number)))].sort((a,b)=>a-b).map(round => {
-                                const playoffRows = tournamentMatches.filter(m => !m.group_id);
-                                const roundRows = playoffRows.filter(m => Number(m.round_number) === round);
-                                const previousRows = playoffRows.filter(m => Number(m.round_number) === round - 1);
-                                const isFinalBronze = roundRows.length === 2 && previousRows.length === 2;
-                                return (
-                                <div className="sp-playoff-round" key={round}><strong>{isFinalBronze ? 'Finále a zápas o 3. miesto' : round === Math.max(...playoffRows.map(m => Number(m.round_number))) ? 'Finále / posledné kolo' : `Kolo ${round}`}</strong>
-                                  {roundRows.map((match, matchIndex) => <div className="sp-fixture" key={match.id}><span>{isFinalBronze ? (matchIndex === 0 ? 'Finále' : 'Zápas o 3. miesto') : `Zápas ${match.match_number}`}</span><strong>{players.find(p => p.id === match.player1_id)?.name || 'Čaká na postup'} – {players.find(p => p.id === match.player2_id)?.name || 'Čaká na postup'}</strong><b>{match.score1 ?? 0}:{match.score2 ?? 0}</b><small>{match.winner_id ? 'Ukončený' : 'Pripravený'}</small>{canManageTournaments && <button className="sp-outline sp-fixture-action" disabled={!match.player1_id || !match.player2_id || !!match.winner_id} onClick={() => startScheduledMatch(match)}>Spustiť</button>}</div>)}
+                              {[...new Set(tournamentMatches.filter(m => !m.group_id).map(m => Number(m.round_number)))].sort((a,b)=>a-b).map(round => (
+                                <div className="sp-playoff-round" key={round}><strong>{round === Math.max(...tournamentMatches.filter(m => !m.group_id).map(m => Number(m.round_number))) ? 'Finále / posledné kolo' : `Kolo ${round}`}</strong>
+                                  {tournamentMatches.filter(m => !m.group_id && Number(m.round_number) === round).map(match => <div className="sp-fixture" key={match.id}><span>Zápas {match.match_number}</span><strong>{players.find(p => p.id === match.player1_id)?.name || 'Čaká na postup'} – {players.find(p => p.id === match.player2_id)?.name || 'Čaká na postup'}</strong><b>{match.score1 ?? 0}:{match.score2 ?? 0}</b><small>{match.winner_id ? 'Ukončený' : 'Pripravený'}</small>{canManageTournaments && <button className="sp-outline sp-fixture-action" disabled={!match.player1_id || !match.player2_id || !!match.winner_id} onClick={() => startScheduledMatch(match)}>Spustiť</button>}</div>)}
                                 </div>
-                                );
-                              })}
+                              ))}
                             </div>
                           )}
-                          {(() => {
-                            const ranking = getTournamentFinalRanking(tournamentMatches);
-                            return ranking ? (
-                              <div className="sp-group-block sp-final-ranking">
-                                <div className="sp-group-title">
-                                  <h3>Konečné poradie turnaja</h3>
-                                  <span>Oficiálne poradie podľa výsledkov playoff</span>
-                                </div>
-                                <div className="sp-ranking-list">
-                                  {ranking.map(row => (
-                                    <div className={`sp-ranking-row place-${row.place}`} key={row.place}>
-                                      <span className="sp-ranking-medal">{row.medal}</span>
-                                      <strong>{row.name}</strong>
-                                      <small>{row.label}</small>
-                                    </div>
-                                  ))}
-                                </div>
-                              </div>
-                            ) : null;
-                          })()}
                         </>
                       )}
                     </>
@@ -1707,6 +1615,9 @@ function App() {
 
                       <div className="sp-tournament-card-bottom">
                         <span>Štartovné: <strong>{Number(t.entry_fee || 0).toFixed(2)} €</strong></span>
+                        <button className="sp-outline" onClick={() => openPublicTournament(t.id)}>
+                          <ExternalLink size={15} /> Sledovať turnaj
+                        </button>
                         {canManageTournaments && (
                           <button className="sp-outline" onClick={() => openEditTournament(t)}>
                             <Pencil size={15} /> Upraviť
@@ -2629,12 +2540,6 @@ function App() {
         .sp-fixture b { color:var(--gold2); font-size:13px; }
         .sp-playoff-round { margin-top:12px; display:grid; gap:8px; }
         .sp-playoff-round>strong { color:var(--gold); font-size:12px; }
-        .sp-ranking-list { display:grid; gap:8px; margin-top:14px; }
-        .sp-ranking-row { display:grid; grid-template-columns:42px minmax(120px,1fr) minmax(150px,auto); align-items:center; gap:12px; padding:12px 14px; border:1px solid var(--line); border-radius:10px; background:#0d192b; }
-        .sp-ranking-row strong { color:#f5f7fb; font-size:13px; }
-        .sp-ranking-row small { color:var(--muted); font-size:11px; text-align:right; }
-        .sp-ranking-medal { color:var(--gold2); font-size:20px; font-weight:900; }
-        .sp-ranking-row.place-1 { border-color:rgba(217,180,92,.45); background:rgba(217,180,92,.09); }
         .sp-modal-backdrop {
           position:fixed;
           inset:0;
@@ -2764,8 +2669,6 @@ function App() {
           .sp-fixture { grid-template-columns:1fr auto; }
           .sp-fixture span,.sp-fixture small { grid-column:1/-1; }
           .sp-structure-actions>* { width:100%; }
-          .sp-ranking-row { grid-template-columns:34px 1fr; }
-          .sp-ranking-row small { grid-column:2; text-align:left; }
         }
       `}</style>
     </div>
