@@ -470,9 +470,12 @@ function App() {
     setBusy(false);
   }
 
+  // Oprava: medzi prihlásených sa započítajú oba platné stavy.
   function getTournamentRegistrations(tournamentId) {
     return registrations.filter(
-      r => r.tournament_id === tournamentId && r.status === 'registered'
+      r =>
+        r.tournament_id === tournamentId &&
+        ['registered', 'confirmed'].includes(r.status)
     );
   }
 
@@ -482,12 +485,13 @@ function App() {
     );
   }
 
+  // Oprava: hráč uvidí svoju registráciu aj v stave confirmed.
   function getMyRegistration(tournamentId) {
     return registrations.find(
       r =>
         r.tournament_id === tournamentId &&
         r.players?.user_id === session?.user?.id &&
-        ['registered', 'waitlist'].includes(r.status)
+        ['registered', 'confirmed', 'waitlist'].includes(r.status)
     );
   }
 
@@ -577,10 +581,15 @@ function App() {
       if (error) throw error;
 
       const linkResult = Array.isArray(data) ? data[0] : data;
+
+      // Oprava: podporuje textový token aj viacero objektových formátov.
       const token =
-        linkResult?.token ||
-        linkResult?.public_token ||
-        linkResult?.data?.token;
+        typeof linkResult === 'string'
+          ? linkResult
+          : linkResult?.token ||
+            linkResult?.public_token ||
+            linkResult?.data?.token ||
+            linkResult?.result?.token;
 
       if (!token) {
         throw new Error(
