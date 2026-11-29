@@ -811,28 +811,72 @@ function App() {
     }
   }
 
-  async function advancePlayoff(tournament) {
+  async function advancePlayoff(tournament, sourceMatches = null) {
     if (!canManageTournaments || !tournament) return;
-    const playoff = tournamentMatches.filter(m => !m.group_id)
-      .sort((a, b) => Number(a.round_number) - Number(b.round_number) || Number(a.match_number) - Number(b.match_number));
-    if (!playoff.length) return;
+
     setStructureBusy(true);
     try {
-      const rounds = [...new Set(playoff.map(m => Number(m.round_number)))].sort((a, b) => a - b);
+      // Vždy pracujeme s čerstvými údajmi z databázy, nie so starým React state.
+      let matches = sourceMatches;
+      if (!matches) {
+        const { data, error } = await supabase
+          .from('matches')
+          .select('*')
+          .eq('tournament_id', tournament.id)
+          .order('round_number')
+          .order('match_number');
+        if (error) throw error;
+        matches = data || [];
+      }
+
+      const playoff = matches
+        .filter(m => !m.group_id)
+        .sort((a, b) => Number(a.round_number) - Number(b.round_number) || Number(a.match_number) - Number(b.match_number));
+
+      if (!playoff.length) {
+        setMessage('Pre tento turnaj ešte nie je vytvorený playoff pavúk.');
+        return;
+      }
+
+      const rounds = [...new Set(playoff.map(m => Number(m.round_number)).filter(Number.isFinite))].sort((a, b) => a - b);
       const lastRound = rounds[rounds.length - 1];
       const current = playoff.filter(m => Number(m.round_number) === lastRound);
-      if (current.some(m => !m.winner_id)) {
-        setMessage('Najskôr musia byť ukončené všetky zápasy aktuálneho playoff kola.');
+      const completedStatuses = ['completed', 'finished'];
+      const unfinished = current.filter(m =>
+        !completedStatuses.includes(String(m.status || '').toLowerCase()) || !m.winner_id
+      );
+
+      if (unfinished.length) {
+        setMessage(`Playoff pokračuje. Zostáva ukončiť ${unfinished.length} zápasov kola ${lastRound}.`);
         return;
       }
+
+      // Finále je posledný jediný zápas pavúka.
       if (current.length === 1) {
-        setMessage('Turnaj je ukončený. Víťazom playoff je hráč, ktorý vyhral finále.');
+        const finalWinner = players.find(p => p.id === current[0].winner_id);
+        setMessage(`Turnaj je ukončený. Víťazom playoff je ${finalWinner?.name || 'víťaz finále'}.`);
         return;
       }
-      const winners = current.map(m => m.winner_id);
-      const rows = [];
+
+      // Ochrana pred duplicitným vytvorením ďalšieho kola.
+      const nextRound = lastRound + 1;
+      if (playoff.some(m => Number(m.round_number) === nextRound)) {
+        setMessage(`Playoff kolo ${nextRound} už existuje. Nové zápasy sa nevytvorili.`);
+        return;
+      }
+
+      const winners = current
+        .sort((a, b) => Number(a.match_number) - Number(b.match_number))
+        .map(m => m.winner_id);
+
+      if (winners.length < 2 || winners.length % 2 !== 0) {
+        throw new Error('Počet postupujúcich nie je správny pre vytvorenie ďalšieho kola. Skontroluj pavúk.');
+      }
+
       const boardCount = Math.max(1, Number(tournament.board_count) || 1);
       const firstMatchNumber = Math.max(0, ...playoff.map(m => Number(m.match_number) || 0)) + 1;
+      const rows = [];
+
       for (let i = 0; i < winners.length; i += 2) {
         rows.push({
           club_id: tournament.club_id,
@@ -844,18 +888,20 @@ function App() {
           score2: 0,
           winner_id: null,
           status: 'planned',
-          round_number: lastRound + 1,
+          round_number: nextRound,
           match_number: firstMatchNumber + i / 2,
-          schedule_wave: lastRound + 1,
+          schedule_wave: nextRound,
           board_number: ((i / 2) % boardCount) + 1,
         });
       }
+
       const { error } = await supabase.from('matches').insert(rows);
       if (error) throw error;
-      setMessage(`Postupujúci boli prenesení do playoff kola ${lastRound + 1}. Vytvorených zápasov: ${rows.length}.`);
+
+      setMessage(`Automaticky vytvorené playoff kolo ${nextRound}. Počet nových zápasov: ${rows.length}.`);
       await openTournamentStructure(tournament);
     } catch (error) {
-      setMessage('Pavúk sa nepodarilo aktualizovať: ' + error.message);
+      setMessage('Pavúk sa nepodarilo aktualizovať: ' + (error?.message || 'Neznáma chyba'));
     } finally {
       setStructureBusy(false);
     }
@@ -1717,13 +1763,48 @@ function App() {
                     matchId={liveMatchId}
                     player1={players.find(p => p.id === matchPlayer1)?.name || 'Hráč 1'}
                     player2={players.find(p => p.id === matchPlayer2)?.name || 'Hráč 2'}
-                    onFinish={result => {
+                    onFinish={async result => {
                       setMessage(`Výsledok zápasu: ${result.legs[0]} : ${result.legs[1]}.`);
                       setMatchStarted(false);
                       setPage(managingTournamentId ? 'Turnaje' : 'Zápasy');
-                      if (managingTournamentId) {
+
+                      // Zistíme, či ukončený zápas patrí do skupín alebo do playoff.
+                      const { data: finishedMatch, error: finishedMatchError } = await supabase
+                        .from('matches')
+                        .select('id, tournament_id, group_id')
+                        .eq('id', liveMatchId)
+                        .maybeSingle();
+
+                      if (finishedMatchError) {
+                        setMessage(`Výsledok bol uložený, ale turnaj sa nepodarilo obnoviť: ${finishedMatchError.message}`);
+                        return;
+                      }
+
+                      if (finishedMatch?.tournament_id) {
+                        const tournament = tournaments.find(t => t.id === finishedMatch.tournament_id);
+                        const { data: freshMatches, error: matchesError } = await supabase
+                          .from('matches')
+                          .select('*')
+                          .eq('tournament_id', finishedMatch.tournament_id)
+                          .order('round_number')
+                          .order('match_number');
+
+                        if (matchesError) {
+                          setMessage(`Výsledok bol uložený, ale zápasy turnaja sa nepodarilo obnoviť: ${matchesError.message}`);
+                          return;
+                        }
+
+                        setTournamentMatches(freshMatches || []);
+                        if (tournament) {
+                          if (!finishedMatch.group_id) {
+                            await advancePlayoff(tournament, freshMatches || []);
+                          } else if (managingTournamentId === tournament.id) {
+                            await openTournamentStructure(tournament);
+                          }
+                        }
+                      } else if (managingTournamentId) {
                         const tournament = tournaments.find(t => t.id === managingTournamentId);
-                        if (tournament) openTournamentStructure(tournament);
+                        if (tournament) await openTournamentStructure(tournament);
                       }
                     }}
                   />
