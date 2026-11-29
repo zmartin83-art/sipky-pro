@@ -1,11 +1,25 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from './supabase';
 import {
-  BarChart3, Trophy, Target, Crosshair, Search, RefreshCw
+  BarChart3, Trophy, Target, Crosshair, Search, RefreshCw,
+  History, UserRound, Medal, TrendingUp, CalendarDays
 } from 'lucide-react';
 
 const number = value => Number(value) || 0;
 const percent = (wins, matches) => matches ? Math.round((wins / matches) * 100) : 0;
+
+const dateLabel = value => {
+  if (!value) return 'Dátum nezadaný';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return 'Dátum nezadaný';
+  return new Intl.DateTimeFormat('sk-SK', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  }).format(date);
+};
 
 export default function Statistics({ clubId, players = [] }) {
   const [matches, setMatches] = useState([]);
@@ -39,7 +53,11 @@ export default function Statistics({ clubId, players = [] }) {
 
       if (matchError) throw matchError;
 
-      const confirmedMatches = matchRows || [];
+      const confirmedMatches = (matchRows || []).sort((a, b) =>
+        new Date(b.result_confirmed_at || 0).getTime() -
+        new Date(a.result_confirmed_at || 0).getTime()
+      );
+
       setMatches(confirmedMatches);
 
       if (!confirmedMatches.length) {
@@ -50,8 +68,6 @@ export default function Statistics({ clubId, players = [] }) {
       const matchIds = confirmedMatches.map(match => match.id);
       let visitRows = null;
 
-      // Novšie databázy môžu obsahovať darts_thrown. Ak stĺpec ešte
-      // nie je vytvorený, načítanie štatistík pokračuje bez neho.
       const withDarts = await supabase
         .from('match_visits')
         .select('match_id, player_id, visit_score, is_bust, is_checkout, darts_thrown')
@@ -67,7 +83,6 @@ export default function Statistics({ clubId, players = [] }) {
           .in('match_id', matchIds);
 
         if (withoutDarts.error) throw withoutDarts.error;
-
         visitRows = withoutDarts.data || [];
         setDartsColumnAvailable(false);
       } else {
@@ -85,6 +100,10 @@ export default function Statistics({ clubId, players = [] }) {
   useEffect(() => {
     load();
   }, [load]);
+
+  const playerNames = useMemo(() => new Map(
+    players.map(player => [String(player.id), player.name || 'Neznámy hráč'])
+  ), [players]);
 
   const rows = useMemo(() => {
     const result = players.map(player => ({
@@ -125,7 +144,6 @@ export default function Statistics({ clubId, players = [] }) {
 
       player1.legsFor += number(match.score1);
       player1.legsAgainst += number(match.score2);
-
       player2.legsFor += number(match.score2);
       player2.legsAgainst += number(match.score1);
     });
@@ -136,7 +154,6 @@ export default function Statistics({ clubId, players = [] }) {
 
       const isBust = visit.is_bust === true;
       const score = isBust ? 0 : number(visit.visit_score);
-
       const darts = number(visit.darts_thrown) > 0
         ? number(visit.darts_thrown)
         : 3;
@@ -145,19 +162,14 @@ export default function Statistics({ clubId, players = [] }) {
       player.points += score;
       player.darts += darts;
 
-      if (!isBust) {
-        player.highVisit = Math.max(player.highVisit, score);
-      }
-
+      if (!isBust) player.highVisit = Math.max(player.highVisit, score);
       if (isBust) player.busts++;
       if (visit.is_checkout) player.checkouts++;
     });
 
     return result.map(player => ({
       ...player,
-      average: player.darts
-        ? (player.points / player.darts) * 3
-        : 0,
+      average: player.darts ? (player.points / player.darts) * 3 : 0,
       winRate: percent(player.wins, player.matches),
       legDifference: player.legsFor - player.legsAgainst,
     })).sort((a, b) =>
@@ -175,6 +187,37 @@ export default function Statistics({ clubId, players = [] }) {
       .includes(search.toLowerCase())
   );
 
+  const selectedStats = selectedPlayer === 'all'
+    ? null
+    : rows.find(player => String(player.id) === String(selectedPlayer)) || null;
+
+  const playerHistory = useMemo(() => matches
+    .filter(match =>
+      selectedPlayer === 'all' ||
+      String(match.player1_id) === String(selectedPlayer) ||
+      String(match.player2_id) === String(selectedPlayer)
+    )
+    .slice(0, selectedPlayer === 'all' ? 12 : 50)
+    .map(match => {
+      const isPlayer1 =
+        selectedPlayer === 'all' ||
+        String(match.player1_id) === String(selectedPlayer);
+
+      const playerId = isPlayer1 ? match.player1_id : match.player2_id;
+      const opponentId = isPlayer1 ? match.player2_id : match.player1_id;
+      const won = String(match.winner_id) === String(playerId);
+
+      return {
+        ...match,
+        playerName: playerNames.get(String(playerId)) || 'Neznámy hráč',
+        opponentName: playerNames.get(String(opponentId)) || 'Neznámy hráč',
+        won,
+        winnerName: playerNames.get(String(match.winner_id)) || 'Neznámy hráč',
+        ownScore: isPlayer1 ? number(match.score1) : number(match.score2),
+        opponentScore: isPlayer1 ? number(match.score2) : number(match.score1),
+      };
+    }), [matches, selectedPlayer, playerNames]);
+
   const totals = useMemo(() => ({
     matches: matches.length,
     visits: visits.length,
@@ -187,19 +230,11 @@ export default function Statistics({ clubId, players = [] }) {
         <div>
           <span className="sp-kicker">ŠÍPKY PRO / ANALYTIKA KLUBU</span>
           <h1>Štatistiky</h1>
-          <p>
-            Výsledky a výkonnosť hráčov klubu.
-            Započítavajú sa iba potvrdené dokončené zápasy.
-          </p>
+          <p>Výsledky a výkonnosť hráčov klubu. Započítavajú sa iba potvrdené dokončené zápasy.</p>
         </div>
 
-        <button
-          className="sp-outline"
-          onClick={load}
-          disabled={loading || !clubId}
-        >
-          <RefreshCw size={15} />
-          Obnoviť
+        <button className="sp-outline" onClick={load} disabled={loading || !clubId}>
+          <RefreshCw size={15} /> Obnoviť
         </button>
       </div>
 
@@ -240,11 +275,8 @@ export default function Statistics({ clubId, players = [] }) {
                 onChange={event => setSelectedPlayer(event.target.value)}
               >
                 <option value="all">Všetci hráči</option>
-
                 {players.map(player => (
-                  <option key={player.id} value={player.id}>
-                    {player.name}
-                  </option>
+                  <option key={player.id} value={player.id}>{player.name}</option>
                 ))}
               </select>
             </label>
@@ -265,17 +297,14 @@ export default function Statistics({ clubId, players = [] }) {
 
         {!dartsColumnAvailable && !loading && (
           <p className="sp-stat-note">
-            Priemer je orientačný: databáza zatiaľ neukladá
-            presný počet šípok pri každej návšteve.
+            Priemer je orientačný: databáza zatiaľ neukladá presný počet šípok pri každej návšteve.
           </p>
         )}
 
         {loading ? (
           <p className="sp-empty">Načítavam štatistiky…</p>
         ) : !visibleRows.length ? (
-          <p className="sp-empty">
-            Zatiaľ nie sú dostupné žiadne štatistiky.
-          </p>
+          <p className="sp-empty">Zatiaľ nie sú dostupné žiadne štatistiky.</p>
         ) : (
           <div className="sp-stat-table-wrap">
             <table className="sp-stat-table">
@@ -298,28 +327,21 @@ export default function Statistics({ clubId, players = [] }) {
 
               <tbody>
                 {visibleRows.map((player, index) => (
-                  <tr key={player.id}>
+                  <tr
+                    key={player.id}
+                    className={String(player.id) === String(selectedPlayer) ? 'selected' : ''}
+                  >
                     <td>{index + 1}</td>
-
                     <td>
                       <strong>{player.name}</strong>
                       {player.nickname && <small>{player.nickname}</small>}
                     </td>
-
                     <td>{player.matches}</td>
                     <td>{player.wins}</td>
                     <td>{player.losses}</td>
                     <td>{player.winRate}%</td>
-
-                    <td>
-                      {player.legsFor}:{player.legsAgainst}
-                    </td>
-
-                    <td>
-                      {player.legDifference > 0 ? '+' : ''}
-                      {player.legDifference}
-                    </td>
-
+                    <td>{player.legsFor}:{player.legsAgainst}</td>
+                    <td>{player.legDifference > 0 ? '+' : ''}{player.legDifference}</td>
                     <td>{player.average.toFixed(2)}</td>
                     <td>{player.highVisit}</td>
                     <td>{player.checkouts}</td>
@@ -332,6 +354,76 @@ export default function Statistics({ clubId, players = [] }) {
         )}
       </div>
 
+      {selectedStats && (
+        <div className="sp-panel sp-player-stat-card">
+          <div className="sp-stat-section-title">
+            <UserRound size={19} />
+            <div>
+              <strong>Profil hráča</strong>
+              <span>{selectedStats.name}</span>
+            </div>
+          </div>
+
+          <div className="sp-player-stat-grid">
+            <div><span>Odohrané zápasy</span><strong>{selectedStats.matches}</strong></div>
+            <div><span>Výhry</span><strong>{selectedStats.wins}</strong></div>
+            <div><span>Prehry</span><strong>{selectedStats.losses}</strong></div>
+            <div><span>Úspešnosť</span><strong>{selectedStats.winRate}%</strong></div>
+            <div><span>Priemer / 3 šípky</span><strong>{selectedStats.average.toFixed(2)}</strong></div>
+            <div><span>Najvyššia návšteva</span><strong>{selectedStats.highVisit}</strong></div>
+            <div><span>Checkouty</span><strong>{selectedStats.checkouts}</strong></div>
+            <div><span>Rozdiel legov</span><strong>{selectedStats.legDifference > 0 ? '+' : ''}{selectedStats.legDifference}</strong></div>
+          </div>
+        </div>
+      )}
+
+      <div className="sp-panel sp-history-panel">
+        <div className="sp-stat-section-title">
+          <History size={19} />
+          <div>
+            <strong>História zápasov</strong>
+            <span>
+              {selectedPlayer === 'all'
+                ? 'Posledných 12 potvrdených zápasov klubu'
+                : `Zápasy hráča ${selectedStats?.name || ''}`}
+            </span>
+          </div>
+        </div>
+
+        {loading ? (
+          <p className="sp-empty">Načítavam históriu…</p>
+        ) : !playerHistory.length ? (
+          <p className="sp-empty">Pre zvolený výber zatiaľ nie je dostupná história zápasov.</p>
+        ) : (
+          <div className="sp-history-list">
+            {playerHistory.map(match => (
+              <div className="sp-history-row" key={match.id}>
+                <div className={`sp-history-result ${selectedPlayer === 'all' ? 'neutral' : match.won ? 'win' : 'loss'}`}>
+                  {selectedPlayer === 'all'
+                    ? 'VÍŤAZ'
+                    : match.won ? 'VÝHRA' : 'PREHRA'}
+                </div>
+
+                <div className="sp-history-main">
+                  <strong>
+                    {match.playerName} <span>–</span> {match.opponentName}
+                  </strong>
+                  <small>
+                    <CalendarDays size={12} />
+                    {dateLabel(match.result_confirmed_at)}
+                    {selectedPlayer === 'all' ? ` · Víťaz: ${match.winnerName}` : ''}
+                  </small>
+                </div>
+
+                <div className="sp-history-score">
+                  {match.ownScore} : {match.opponentScore}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       <style>{`
         .sp-statistics .sp-stat-toolbar {
           display:flex;
@@ -339,88 +431,117 @@ export default function Statistics({ clubId, players = [] }) {
           gap:18px;
           align-items:center;
           margin-bottom:18px;
-          flex-wrap:wrap;
+          flex-wrap:wrap
         }
-
         .sp-statistics .sp-stat-heading {
           display:flex;
           align-items:center;
           gap:10px;
-          color:var(--gold2);
+          color:var(--gold2)
         }
-
         .sp-stat-filters {
           display:flex;
           gap:12px;
           align-items:end;
-          flex-wrap:wrap;
+          flex-wrap:wrap
         }
-
-        .sp-stat-filters label {
-          min-width:180px;
-        }
-
-        .sp-stat-filters .sp-search {
-          max-width:220px;
-        }
-
-        .sp-stat-note {
-          color:var(--muted);
-          font-size:12px;
-          margin:0 0 12px;
-        }
-
-        .sp-stat-table-wrap {
-          overflow-x:auto;
-        }
-
+        .sp-stat-filters label { min-width:180px }
+        .sp-stat-filters .sp-search { max-width:220px }
+        .sp-stat-note { color:var(--muted);font-size:12px;margin:0 0 12px }
+        .sp-stat-table-wrap { overflow-x:auto }
         .sp-stat-table {
           width:100%;
           border-collapse:collapse;
           white-space:nowrap;
-          font-size:12px;
+          font-size:12px
         }
-
-        .sp-stat-table th,
-        .sp-stat-table td {
+        .sp-stat-table th,.sp-stat-table td {
           padding:12px 10px;
           text-align:right;
-          border-top:1px solid var(--line);
+          border-top:1px solid var(--line)
         }
-
         .sp-stat-table th {
           color:var(--gold);
           font-size:10px;
-          text-transform:uppercase;
+          text-transform:uppercase
         }
-
-        .sp-stat-table th:nth-child(2),
-        .sp-stat-table td:nth-child(2) {
-          text-align:left;
+        .sp-stat-table th:nth-child(2),.sp-stat-table td:nth-child(2) { text-align:left }
+        .sp-stat-table td strong,.sp-stat-table td small { display:block }
+        .sp-stat-table td small { color:var(--muted);margin-top:3px }
+        .sp-statistics .sp-stat-section-title {
+          display:flex;
+          align-items:center;
+          gap:11px;
+          color:var(--gold2);
+          margin-bottom:17px
         }
-
-        .sp-stat-table td strong,
-        .sp-stat-table td small {
-          display:block;
+        .sp-stat-section-title>div { display:grid;gap:4px }
+        .sp-stat-section-title strong { font-size:16px }
+        .sp-stat-section-title span { font-size:11px;color:var(--muted) }
+        .sp-player-stat-card,.sp-history-panel { margin-top:18px }
+        .sp-player-stat-grid {
+          display:grid;
+          grid-template-columns:repeat(4,minmax(0,1fr));
+          gap:10px
         }
-
-        .sp-stat-table td small {
+        .sp-player-stat-grid>div {
+          background:#0d192b;
+          border:1px solid var(--line);
+          border-radius:10px;
+          padding:13px;
+          display:grid;
+          gap:7px
+        }
+        .sp-player-stat-grid span { color:var(--muted);font-size:11px }
+        .sp-player-stat-grid strong { font-size:21px;color:var(--gold2) }
+        .sp-history-list { display:grid;gap:8px }
+        .sp-history-row {
+          display:grid;
+          grid-template-columns:75px minmax(0,1fr) auto;
+          gap:13px;
+          align-items:center;
+          padding:12px;
+          background:#0d192b;
+          border:1px solid var(--line);
+          border-radius:10px
+        }
+        .sp-history-result {
+          font-size:10px;
+          font-weight:900;
+          text-align:center;
+          padding:7px 5px;
+          border-radius:7px
+        }
+        .sp-history-result.win { color:#70e0b0;background:#123d32 }
+        .sp-history-result.loss { color:#ff9ca3;background:#48242b }
+        .sp-history-result.neutral { color:var(--gold2);background:#49371c }
+        .sp-history-main { display:grid;gap:6px;min-width:0 }
+        .sp-history-main strong { font-size:12px;overflow-wrap:anywhere }
+        .sp-history-main strong span { color:var(--muted);padding:0 3px }
+        .sp-history-main small {
+          display:flex;
+          align-items:center;
+          gap:5px;
           color:var(--muted);
-          margin-top:3px;
+          font-size:10px
         }
-
+        .sp-history-score {
+          font-size:17px;
+          font-weight:900;
+          color:var(--gold2);
+          white-space:nowrap
+        }
         @media(max-width:700px) {
-          .sp-stat-filters {
-            width:100%;
+          .sp-stat-filters { width:100% }
+          .sp-stat-filters label { width:100% }
+          .sp-stat-filters .sp-search { max-width:none }
+          .sp-player-stat-grid { grid-template-columns:repeat(2,minmax(0,1fr)) }
+          .sp-history-row {
+            grid-template-columns:62px minmax(0,1fr) auto;
+            gap:8px;
+            padding:10px
           }
-
-          .sp-stat-filters label {
-            width:100%;
-          }
-
-          .sp-stat-filters .sp-search {
-            max-width:none;
-          }
+          .sp-history-score { font-size:15px }
         }
       `}</style>
     </div>
