@@ -78,6 +78,8 @@ function App() {
   const [page, setPage] = useState('Prehľad');
   const [publicTournamentId, setPublicTournamentId] = useState(initialTournamentId);
   const [club, setClub] = useState(null);
+  const [independentMode, setIndependentMode] = useState(false);
+  const [independentBusy, setIndependentBusy] = useState(false);
   const [role, setRole] = useState('viewer');
   const [players, setPlayers] = useState([]);
   const [tournaments, setTournaments] = useState([]);
@@ -138,6 +140,7 @@ function App() {
 
   useEffect(() => {
     if (!session?.user) {
+      setIndependentMode(false);
       setClub(null);
       setPlayers([]);
       setTournaments([]);
@@ -145,6 +148,8 @@ function App() {
       setRole('viewer');
       return;
     }
+
+    setIndependentMode(session.user.user_metadata?.player_mode === 'independent');
 
     if (inviteToken && !invitationProcessed.current) {
       acceptInvitation();
@@ -207,6 +212,7 @@ function App() {
       setTournaments([]);
       setRegistrations([]);
       setRole('viewer');
+      setIndependentMode(session.user.user_metadata?.player_mode === 'independent');
       setMessage('Tento účet zatiaľ nemá priradený klub.');
       setLoading(false);
       return;
@@ -317,6 +323,23 @@ function App() {
     }
 
     setAuthBusy(false);
+  }
+
+  async function continueAsIndependentPlayer() {
+    if (!session?.user) return;
+    setIndependentBusy(true);
+    setMessage('');
+    const { data, error } = await supabase.auth.updateUser({
+      data: { player_mode: 'independent' },
+    });
+    if (error) {
+      setMessage('Nepodarilo sa uložiť režim samostatného hráča: ' + error.message);
+    } else {
+      setIndependentMode(true);
+      if (data?.user) setSession(current => current ? { ...current, user: data.user } : current);
+      setMessage('Účet je nastavený ako samostatný hráč. Klub môžeš pridať aj neskôr.');
+    }
+    setIndependentBusy(false);
   }
 
   async function logout() {
@@ -879,7 +902,6 @@ function App() {
       const boardCount = Math.max(1, Number(tournament.board_count) || 1);
       const firstMatchNumber = Math.max(0, ...playoff.map(m => Number(m.match_number) || 0)) + 1;
       const rows = [];
-
       for (let i = 0; i < winners.length; i += 2) {
         rows.push({
           club_id: tournament.club_id,
@@ -1193,9 +1215,23 @@ function App() {
       <div className="sp-auth">
         <div className="sp-auth-card">
           <div className="sp-logo">ŠÍPKY <span>PRO</span></div>
-          <h2>Klub nie je priradený</h2>
-          <p>{message || 'Tvoj účet zatiaľ nie je členom žiadneho klubu.'}</p>
-          <button className="sp-primary" onClick={logout}>Odhlásiť sa</button>
+          <p className="sp-kicker">REGISTRÁCIA HRÁČA</p>
+          <h2>{independentMode ? 'Samostatný hráč' : 'Účet je vytvorený'}</h2>
+          <p>
+            {independentMode
+              ? 'Tvoj účet je vedený ako samostatný hráč bez klubovej príslušnosti. Do klubu sa môžeš pridať aj neskôr.'
+              : 'Prihlásenie prebehlo úspešne, ale zatiaľ nemáš priradený klub. Môžeš pokračovať ako samostatný hráč alebo sa neskôr pridať do klubu.'}
+          </p>
+          {message && <p style={{color:'#8ee0b5',fontSize:12}}>{message}</p>}
+          {!independentMode && (
+            <button className="sp-primary" onClick={continueAsIndependentPlayer} disabled={independentBusy}>
+              {independentBusy ? 'Ukladám…' : 'Pokračovať ako samostatný hráč'}
+            </button>
+          )}
+          <p style={{color:'#aebbd0',fontSize:12,lineHeight:1.5}}>
+            Klubové turnaje a klubové nástroje sa sprístupnia po priradení alebo schválení členstva. Táto voľba zatiaľ uloží typ účtu; samostatný hráčsky profil a žiadosti o vstup do klubu doplníme v ďalšom kroku.
+          </p>
+          <button className="sp-link" onClick={logout}>Odhlásiť sa</button>
         </div>
       </div>
     );
