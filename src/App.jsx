@@ -326,7 +326,7 @@ function App() {
     setPublicLinkLoading(false);
   }
 
-async function addPlayer(event) {
+  async function addPlayer(event) {
     event.preventDefault();
     if (!canManagePlayers || !playerName.trim() || !club) return;
 
@@ -648,7 +648,6 @@ async function addPlayer(event) {
     }
     const groupPlayers = tournamentGroups.map(group => ({
       group,
-
       players: getTournamentRegistrations(tournament.id)
         .filter(r => r.group_id === group.id)
         .map(r => r.player_id),
@@ -927,7 +926,6 @@ async function addPlayer(event) {
     setPage('Zápasy');
     setPublicMatchUrl('');
     setPublicLinkError('');
-    setPublicLinkLoading(false);
     await createPublicLink(match.id);
   }
 
@@ -970,85 +968,410 @@ async function addPlayer(event) {
       if (!match?.id) throw new Error('Databáza nevrátila ID zápasu.');
 
       setLiveMatchId(match.id);
+      setMatchStarted(true);
+      setMessage('Zápas bol vytvorený. Môžeš spustiť skórovanie.');
 
+      await createPublicLink(match.id);
+    } catch (error) {
+      setMessage('Zápas sa nepodarilo vytvoriť: ' + error.message);
+    } finally {
+      setStartingMatch(false);
+    }
+  }
+
+  async function copyPublicLink() {
+    if (!publicMatchUrl) return;
+
+    try {
+      await navigator.clipboard.writeText(publicMatchUrl);
+      setMessage('Verejný odkaz bol skopírovaný.');
+    } catch {
+      setMessage('Odkaz sa nepodarilo skopírovať. Označ ho a skopíruj ručne.');
+    }
+  }
+
+  function leaveLiveMatch() {
+    setMatchStarted(false);
+    setLiveMatchId(null);
+    setPublicMatchUrl('');
+    setPublicLinkError('');
+    setPublicLinkLoading(false);
+  }
+
+  const tournamentStats = useMemo(() => STATUS.map(item => ({
+    ...item,
+    count: item.id === 'all'
+      ? tournaments.length
+      : tournaments.filter(t => t.status === item.id).length,
+  })), [tournaments]);
+
+  const filteredTournaments = useMemo(() => {
+    return tournaments.filter(t => {
+      const matchesStatus =
+        tournamentFilter === 'all' || t.status === tournamentFilter;
+
+      const matchesSearch = `${t.name} ${t.location || ''}`
+        .toLowerCase()
+        .includes(search.toLowerCase());
+
+      return matchesStatus && matchesSearch;
+    });
+  }, [tournaments, tournamentFilter, search]);
+
+  const filteredPlayers = players.filter(p =>
+    `${p.name} ${p.nickname || ''}`
+      .toLowerCase()
+      .includes(search.toLowerCase())
+  );
+
+  const statusLabel = id => ({
+    planned: 'Pripravovaný',
+    ongoing: 'Prebieha',
+    completed: 'Ukončený',
+    cancelled: 'Zrušený',
+  }[id] || id);
+
+  const formatLabel = id => ({
+    single_elimination: 'Vyraďovací pavúk',
+    round_robin: 'Každý s každým',
+    groups_playoff: 'Skupiny + vyraďovací pavúk',
+    groups_then_knockout: 'Skupiny + vyraďovací pavúk',
+  }[id] || id);
+
+  if (!supabaseConfigured || !supabase) {
+    return (
+      <div className="sp-auth">
+        <h1>ŠÍPKY PRO</h1>
+        <p>Chýba konfigurácia Supabase.</p>
+      </div>
+    );
+  }
+
+  if (watchToken) return <PublicMatch token={watchToken} />;
+
+  if (loading) {
+    return (
+      <div className="sp-loading">
+        <div className="sp-spinner" />
+        <p>Načítavam Šípky Pro…</p>
+      </div>
+    );
+  }
+
+  if (!session) {
+    return (
+      <div className="sp-auth">
+        <form className="sp-auth-card" onSubmit={handleAuth}>
+          <div className="sp-logo">ŠÍPKY <span>PRO</span></div>
+          <p className="sp-kicker">DARTS MANAGEMENT PLATFORM</p>
+          <h1>{authMode === 'login' ? 'Prihlásenie' : 'Vytvoriť účet'}</h1>
+
+          {inviteToken && (
+            <div className="sp-invite-notice">
+              Máš klubovú pozvánku. Prihlás sa alebo si vytvor účet, aby si ju mohol prijať.
+            </div>
+          )}
+
+          <label>E-mail</label>
+          <input
+            type="email"
+            value={email}
+            onChange={e => setEmail(e.target.value)}
+            required
+          />
+
+          <label>Heslo</label>
+          <input
+            type="password"
+            value={password}
+            onChange={e => setPassword(e.target.value)}
+            required
+            minLength={6}
+          />
+
+          {authError && <p className="sp-error">{authError}</p>}
+
+          <button className="sp-primary" disabled={authBusy}>
+            {authBusy
+              ? 'Čakaj…'
+              : authMode === 'login'
+                ? 'Prihlásiť sa'
+                : 'Registrovať'}
+          </button>
+
+          <button
+            type="button"
+            className="sp-link"
+            onClick={() => {
+              setAuthMode(authMode === 'login' ? 'register' : 'login');
+              setAuthError('');
+            }}
+          >
+            {authMode === 'login'
+              ? 'Nemáš účet? Registrácia'
+              : 'Už máš účet? Prihlásenie'}
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  if (!club) {
+    return (
+      <div className="sp-auth">
+        <div className="sp-auth-card">
+          <div className="sp-logo">ŠÍPKY <span>PRO</span></div>
+          <h2>Klub nie je priradený</h2>
+          <p>{message || 'Tvoj účet zatiaľ nie je členom žiadneho klubu.'}</p>
+          <button className="sp-primary" onClick={logout}>Odhlásiť sa</button>
+        </div>
+      </div>
+    );
+  }
+
+  const activePlayers = players.filter(p => p.active);
+
+  if (tabletMode) {
+    return (
+      <TabletMode
+        club={club}
+        tournaments={tournaments}
+        players={activePlayers}
+      />
+    );
+  }
+
+  return (
+    <div className="sp-app">
+      <aside className={`sp-sidebar ${mobileMenu ? 'open' : ''}`}>
+        <div className="sp-brand">
+          <div className="sp-brand-mark">SP</div>
+          <div>
+            <strong>ŠÍPKY <span>PRO</span></strong>
+            <small>DARTS PLATFORM</small>
+          </div>
+        </div>
+
+        <div className="sp-club">
+          <span>AKTUÁLNY KLUB</span>
+          <strong>{club.name}</strong>
+        </div>
+
+        <nav>
+          {NAV.map(([label, Icon]) => (
+            <button
+              key={label}
+              className={page === label ? 'selected' : ''}
+              onClick={() => {
+                setPage(label);
+                setMobileMenu(false);
+                setSearch('');
+              }}
+            >
+              <Icon size={19} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </nav>
+
+        <div className="sp-sidebar-bottom">
+          <span className="sp-role">{role.toUpperCase()}</span>
+          <button onClick={logout}>
+            <LogOut size={18} /> Odhlásiť sa
+          </button>
+        </div>
+      </aside>
+
+      <main className="sp-main">
+        <header className="sp-topbar">
+          <button className="sp-menu" onClick={() => setMobileMenu(!mobileMenu)}>
+            <Menu />
+          </button>
+
+          <div>
+            <span>KLUB</span>
+            <strong>{club.name}</strong>
+          </div>
+
+          <div className="sp-user">
+            <UserRound size={18} />
+            <span>{session.user.email}</span>
+          </div>
+        </header>
+
+        <section className="sp-content">
+          {message && (
+            <div className="sp-message">
+              {message}
+              <button onClick={() => setMessage('')}>
+                <X size={16} />
+              </button>
+            </div>
+          )}
+
+          {page === 'Prehľad' && (
+            <>
+              <div className="sp-page-title">
+                <div>
+                  <span className="sp-kicker">KLUBOVÝ SYSTÉM</span>
+                  <h1>Prehľad</h1>
+                  <p>Vitaj v platforme Šípky Pro.</p>
+                </div>
+              </div>
+
+              <div className="sp-overview-grid">
+                <div className="sp-overview-card">
+                  <Users />
+                  <span>Hráči</span>
+                  <strong>{players.length}</strong>
+                </div>
+                <div className="sp-overview-card">
+                  <Trophy />
+                  <span>Turnaje</span>
+                  <strong>{tournaments.length}</strong>
+                </div>
+                <div className="sp-overview-card">
+                  <Target />
+                  <span>Prebiehajúce turnaje</span>
+                  <strong>{tournaments.filter(t => t.status === 'ongoing').length}</strong>
+                </div>
+              </div>
+
+              <div className="sp-panel">
+                <h2>Posledné turnaje</h2>
+                {tournaments.slice(0, 5).map(t => (
+                  <div className="sp-list-row" key={t.id}>
+                    <strong>{t.name}</strong>
+                    <span>{statusLabel(t.status)}</span>
+                  </div>
+                ))}
+                {!tournaments.length && <p className="sp-empty">Zatiaľ tu nie sú žiadne turnaje.</p>}
+              </div>
+            </>
+          )}
+
+          {page === 'Hráči' && (
+            <>
+              <div className="sp-page-title">
+                <div>
+                  <span className="sp-kicker">KLUBOVÁ EVIDENCIA</span>
+                  <h1>Hráči</h1>
+                  <p>Správa hráčov klubu {club.name}.</p>
+                </div>
+              </div>
+
+              {canManagePlayers && (
+                <form className="sp-add-form" onSubmit={addPlayer}>
                   <input
-                    placeholder="Hľadať hráča..."
+                    placeholder="Meno hráča"
+                    value={playerName}
+                    onChange={e => setPlayerName(e.target.value)}
+                    required
+                  />
+                  <input
+                    placeholder="Prezývka (nepovinné)"
+                    value={playerNickname}
+                    onChange={e => setPlayerNickname(e.target.value)}
+                  />
+                  <input
+                    type="email"
+                    placeholder="E-mail účtu Šípky Pro (nepovinné)"
+                    value={playerEmail}
+                    onChange={e => setPlayerEmail(e.target.value)}
+                  />
+                  <button className="sp-primary">
+                    <Plus size={17} /> Pridať hráča
+                  </button>
+                </form>
+              )}
+
+              <div className="sp-toolbar">
+                <div className="sp-search">
+                  <Search size={17} />
+                  <input
+                    placeholder="Hľadať hráča…"
                     value={search}
                     onChange={e => setSearch(e.target.value)}
                   />
                 </div>
-
                 <span>{filteredPlayers.length} hráčov</span>
               </div>
 
               <div className="sp-panel">
-                {filteredPlayers.map(player => (
-                  <div className="sp-list-row" key={player.id}>
-                    <div>
-                      <strong>{player.name}</strong>
-                      <small>{player.nickname || 'Bez prezývky'}</small>
+                {filteredPlayers.map(p => (
+                  <div className="sp-player-row" key={p.id}>
+                    <div className="sp-avatar">{p.name?.[0]?.toUpperCase()}</div>
+                    <div className="sp-player-info">
+                      <strong>{p.name}</strong>
+                      <small>{p.nickname || 'Bez prezývky'}</small>
+                      <small className={p.user_id ? 'sp-linked' : 'sp-unlinked'}>
+                        {p.user_id ? 'Účet Šípky Pro prepojený' : 'Účet nie je prepojený'}
+                      </small>
                     </div>
-                    <div className="sp-row-actions">
-                      {player.user_id ? (
-                        <span className="sp-status active">Prepojený účet</span>
-                      ) : canManagePlayers ? (
-                        <button
-                          onClick={() => linkPlayerAccount(player)}
-                          disabled={linkingPlayer === player.id}
-                        >
-                          <UserPlus size={16} />
-                          {linkingPlayer === player.id ? 'Prepájam…' : 'Prepojiť účet'}
+                    <span className={p.active ? 'sp-active' : 'sp-inactive'}>
+                      {p.active ? 'Aktívny' : 'Neaktívny'}
+                    </span>
+                    {canManagePlayers && (
+                      <div className="sp-player-actions">
+                        {!p.user_id && (
+                          <button
+                            className="sp-outline"
+                            disabled={linkingPlayer === p.id}
+                            onClick={() => linkPlayerAccount(p)}
+                          >
+                            <UserPlus size={14} />
+                            {linkingPlayer === p.id ? 'Prepájam…' : 'Prepojiť účet'}
+                          </button>
+                        )}
+                        <button className="sp-icon-btn" onClick={() => togglePlayer(p)}>
+                          {p.active ? 'Deaktivovať' : 'Aktivovať'}
                         </button>
-                      ) : null}
-                      {canManagePlayers && (
-                        <button onClick={() => togglePlayer(player)}>
-                          {player.active ? 'Deaktivovať' : 'Aktivovať'}
-                        </button>
-                      )}
-                    </div>
+                      </div>
+                    )}
                   </div>
                 ))}
-                {!filteredPlayers.length && (
-                  <p className="sp-empty">Nenašli sa žiadni hráči.</p>
-                )}
+                {!filteredPlayers.length && <p className="sp-empty">Nenašli sa žiadni hráči.</p>}
               </div>
             </>
           )}
 
           {page === 'Turnaje' && (
             <>
-              <div className="sp-page-title">
+              <div className="sp-page-title sp-tournament-title">
                 <div>
-                  <span className="sp-kicker">SÚŤAŽNÝ SYSTÉM</span>
+                  <span className="sp-kicker">ŠÍPKY PRO / SÚŤAŽE</span>
                   <h1>Turnaje</h1>
-                  <p>Správa klubových turnajov a registrácií.</p>
+                  <p>Prehľad, registrácia a správa klubových turnajov.</p>
                 </div>
                 {canManageTournaments && (
                   <button className="sp-primary" onClick={openNewTournament}>
-                    <Plus size={17} /> Nový turnaj
+                    <Plus size={18} /> Nový turnaj
                   </button>
                 )}
               </div>
 
-              <div className="sp-status-grid">
-                {tournamentStats.map(item => (
-                  <button
-                    key={item.id}
-                    className={`sp-status-card ${tournamentFilter === item.id ? 'selected' : ''}`}
-                    onClick={() => setTournamentFilter(item.id)}
-                  >
-                    <item.icon size={20} />
-                    <span>{item.label}</span>
-                    <strong>{item.count}</strong>
-                  </button>
-                ))}
+              <div className="sp-tournament-stats">
+                {tournamentStats.map(item => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => setTournamentFilter(item.id)}
+                      className={`sp-stat ${item.color} ${tournamentFilter === item.id ? 'active' : ''}`}
+                    >
+                      <Icon size={21} />
+                      <strong>{item.count}</strong>
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
               </div>
 
               <div className="sp-toolbar">
                 <div className="sp-search">
                   <Search size={17} />
                   <input
-                    placeholder="Hľadať turnaj..."
+                    placeholder="Hľadať turnaj…"
                     value={search}
                     onChange={e => setSearch(e.target.value)}
                   />
@@ -1056,398 +1379,83 @@ async function addPlayer(event) {
                 <span>{filteredTournaments.length} turnajov</span>
               </div>
 
-              <div className="sp-tournament-grid">
-                {filteredTournaments.map(tournament => {
-                  const registered = getTournamentRegistrations(tournament.id);
-                  const waitlist = getTournamentWaitlist(tournament.id);
-                  const myRegistration = getMyRegistration(tournament.id);
-                  const full = tournament.max_players != null &&
-                    registered.length >= Number(tournament.max_players);
-
-                  return (
-                    <article className="sp-tournament-card" key={tournament.id}>
-                      <div className="sp-tournament-top">
-                        <span className={`sp-status ${tournament.status}`}>
-                          {statusLabel(tournament.status)}
-                        </span>
-                        <span>{formatLabel(tournament.format)}</span>
-                      </div>
-
-                      <h2>{tournament.name}</h2>
-
-                      <div className="sp-tournament-details">
-                        <span><CalendarDays size={16} /> {tournament.event_date || 'Dátum neurčený'}</span>
-                        <span><Clock size={16} /> {tournament.start_time || 'Čas neurčený'}</span>
-                        <span><MapPin size={16} /> {tournament.location || 'Miesto neurčené'}</span>
-                        <span><Users size={16} /> {registered.length} / {tournament.max_players ?? '∞'} hráčov</span>
-                      </div>
-
-                      <div className="sp-registration-info">
-                        <span>Čakacia listina: {waitlist.length}</span>
-                        {full && <strong>Kapacita naplnená</strong>}
-                      </div>
-
-                      {session?.user && !canManageTournaments && (
-                        <div className="sp-registration-actions">
-                          {myRegistration ? (
-                            <>
-                              <span className={`sp-status ${myRegistration.status}`}>
-                                {myRegistration.status === 'waitlist'
-                                  ? 'Čakacia listina'
-                                  : myRegistration.status === 'confirmed'
-                                    ? 'Potvrdená registrácia'
-                                    : 'Prihlásený'}
-                              </span>
-                              <button
-                                onClick={() => cancelTournamentRegistration(tournament)}
-                                disabled={registrationBusy === tournament.id}
-                              >
-                                <UserMinus size={16} /> Odhlásiť sa
-                              </button>
-                            </>
-                          ) : (
-                            <button
-                              className="sp-primary"
-                              onClick={() => registerForTournament(tournament)}
-                              disabled={registrationBusy === tournament.id}
-                            >
-                              <UserPlus size={16} />
-                              {registrationBusy === tournament.id
-                                ? 'Prihlasujem…'
-                                : full
-                                  ? 'Prihlásiť na čakaciu listinu'
-                                  : 'Prihlásiť sa'}
-                            </button>
-                          )}
-                        </div>
-                      )}
-
-                      {canManageTournaments && (
-                        <div className="sp-card-actions">
-                          <button onClick={() => openEditTournament(tournament)}>
-                            <Pencil size={16} /> Upraviť
-                          </button>
-                          <button onClick={() => openTournamentStructure(tournament)}>
-                            <Target size={16} /> Skupiny a playoff
-                          </button>
-                        </div>
-                      )}
-                    </article>
-                  );
-                })}
-
-                {!filteredTournaments.length && (
-                  <p className="sp-empty">Nenašli sa žiadne turnaje.</p>
-                )}
-              </div>
-
-              {showTournamentForm && (
-                <div className="sp-modal-backdrop">
-                  <form className="sp-modal" onSubmit={saveTournament}>
-                    <div className="sp-modal-header">
-                      <h2>{editingTournament ? 'Upraviť turnaj' : 'Nový turnaj'}</h2>
-                      <button type="button" onClick={() => setShowTournamentForm(false)}>
-                        <X />
-                      </button>
+              {canManageTournaments && (
+                <div className="sp-panel sp-structure-panel">
+                  <div className="sp-structure-heading">
+                    <div>
+                      <span className="sp-kicker">RIADENIE SÚŤAŽE</span>
+                      <h2>Skupiny a playoff</h2>
+                      <p>Panel je dostupný hneď na začiatku stránky. Vyber turnaj, rozlosuj hráčov do skupín, vytvor zápasy a po ich potvrdení priprav playoff.</p>
                     </div>
-
-                    <label>Názov turnaja</label>
-                    <input
-                      value={tournamentForm.name}
-                      onChange={e => setTournamentForm({ ...tournamentForm, name: e.target.value })}
-                      required
-                    />
-
-                    <div className="sp-form-grid">
-                      <div>
-                        <label>Typ hry</label>
-                        <select
-                          value={tournamentForm.game_type}
-                          onChange={e => setTournamentForm({ ...tournamentForm, game_type: e.target.value })}
-                        >
-                          <option value="501">501</option>
-                          <option value="301">301</option>
-                        </select>
+                    <select value={managingTournamentId || ''} onChange={e => {
+                      const selected = tournaments.find(t => t.id === e.target.value);
+                      if (selected) openTournamentStructure(selected);
+                      else { setManagingTournamentId(null); setTournamentGroups([]); setTournamentMatches([]); }
+                    }}>
+                      <option value="">Vyber turnaj</option>
+                      {tournaments.filter(t => ['groups_playoff', 'groups_then_knockout', 'round_robin'].includes(t.format)).map(t => (
+                        <option key={t.id} value={t.id}>{t.name}</option>
+                      ))}
+                    </select>
+                    {!tournaments.some(t => ['groups_playoff', 'groups_then_knockout', 'round_robin'].includes(t.format)) && (
+                      <p className="sp-empty-small">Zatiaľ nemáš vytvorený turnaj vo formáte skupiny alebo každý s každým. Uprav alebo vytvor turnaj s týmto formátom.</p>
+                    )}
+                  </div>
+                  {managedTournament && (
+                    <>
+                      <div className="sp-structure-controls">
+                        <label>Počet skupín
+                          <input type="number" min="2" max="32" value={groupCount} onChange={e => setGroupCount(e.target.value)} disabled={!!tournamentGroups.length} />
+                        </label>
+                        <label>Postupujúcich z každej skupiny
+                          <input type="number" min="1" max="8" placeholder="Zadaj počet" value={qualifiersPerGroup} onChange={e => setQualifiersPerGroup(e.target.value)} />
+                        </label>
+                        <div className="sp-structure-meta">Terče: <strong>{managedTournament.board_count || 1}</strong> · Prihlásení: <strong>{getTournamentRegistrations(managedTournament.id).length}</strong></div>
                       </div>
-
-                      <div>
-                        <label>Formát</label>
-                        <select
-                          value={tournamentForm.format}
-                          onChange={e => setTournamentForm({ ...tournamentForm, format: e.target.value })}
-                        >
-                          <option value="single_elimination">Vyraďovací pavúk</option>
-                          <option value="round_robin">Každý s každým</option>
-                          <option value="groups_playoff">Skupiny + playoff</option>
-                          <option value="groups_then_knockout">Skupiny + playoff</option>
-                        </select>
+                      <div className="sp-structure-actions">
+                        <button className="sp-primary" disabled={structureBusy || structureLoading || !!tournamentGroups.length} onClick={() => generateTournamentGroups(managedTournament)}>
+                          {structureBusy ? 'Spracúvam…' : '1. Rozlosovať skupiny'}
+                        </button>
+                        <button className="sp-outline" disabled={structureBusy || structureLoading || !tournamentGroups.length || !!tournamentMatches.some(m => m.group_id)} onClick={() => generateGroupMatches(managedTournament)}>
+                          2. Vytvoriť zápasy skupín
+                        </button>
+                        <button className="sp-outline" disabled={structureBusy || structureLoading || !tournamentMatches.some(m => m.group_id)} onClick={() => generatePlayoff(managedTournament)}>
+                          3. Vytvoriť playoff
+                        </button>
+                        <button className="sp-outline" disabled={structureBusy || structureLoading || !tournamentMatches.some(m => !m.group_id)} onClick={() => advancePlayoff(managedTournament)}>
+                          Aktualizovať postup v pavúku
+                        </button>
                       </div>
-
-                      <div>
-                        <label>Dátum</label>
-                        <input
-                          type="date"
-                          value={tournamentForm.event_date}
-                          onChange={e => setTournamentForm({ ...tournamentForm, event_date: e.target.value })}
-                        />
-                      </div>
-
-                      <div>
-                        <label>Začiatok</label>
-                        <input
-                          type="time"
-                          value={tournamentForm.start_time}
-                          onChange={e => setTournamentForm({ ...tournamentForm, start_time: e.target.value })}
-                        />
-                      </div>
-
-                      <div>
-                        <label>Registrácia od</label>
-                        <input
-                          type="datetime-local"
-                          value={tournamentForm.registration_opens_at}
-                          onChange={e => setTournamentForm({ ...tournamentForm, registration_opens_at: e.target.value })}
-                        />
-                      </div>
-
-                      <div>
-                        <label>Registrácia do</label>
-                        <input
-                          type="datetime-local"
-                          value={tournamentForm.registration_closes_at}
-                          onChange={e => setTournamentForm({ ...tournamentForm, registration_closes_at: e.target.value })}
-                        />
-                      </div>
-
-                      <div>
-                        <label>Maximálny počet hráčov</label>
-                        <input
-                          type="number"
-                          min="2"
-                          value={tournamentForm.max_players}
-                          onChange={e => setTournamentForm({ ...tournamentForm, max_players: e.target.value })}
-                        />
-                      </div>
-
-                      <div>
-                        <label>Štartovné (€)</label>
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          value={tournamentForm.entry_fee}
-                          onChange={e => setTournamentForm({ ...tournamentForm, entry_fee: e.target.value })}
-                        />
-                      </div>
-
-                      <div>
-                        <label>Počet terčov</label>
-                        <input
-                          type="number"
-                          min="1"
-                          value={tournamentForm.board_count}
-                          onChange={e => setTournamentForm({ ...tournamentForm, board_count: e.target.value })}
-                        />
-                      </div>
-
-                      <div>
-                        <label>Miesto</label>
-                        <input
-                          value={tournamentForm.location}
-                          onChange={e => setTournamentForm({ ...tournamentForm, location: e.target.value })}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="sp-modal-actions">
-                      <button type="button" onClick={() => setShowTournamentForm(false)}>
-                        Zrušiť
-                      </button>
-                      <button className="sp-primary" disabled={busy}>
-                        {busy ? 'Ukladám…' : 'Uložiť turnaj'}
-                      </button>
-                    </div>
-                  </form>
-                </div>
-              )}
-
-              {managingTournamentId && (
-                <div className="sp-modal-backdrop">
-                  <div className="sp-modal sp-structure-modal">
-                    <div className="sp-modal-header">
-                      <div>
-                        <span className="sp-kicker">RIADENIE SÚŤAŽE</span>
-                        <h2>{managedTournament?.name || 'Štruktúra turnaja'}</h2>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setManagingTournamentId(null)}
-                      >
-                        <X />
-                      </button>
-                    </div>
-
-                    {structureLoading ? (
-                      <p>Načítavam štruktúru turnaja…</p>
-                    ) : (
-                      <>
-                        <div className="sp-structure-controls">
-                          <label>
-                            Počet skupín
-                            <input
-                              type="number"
-                              min="2"
-                              max="32"
-                              value={groupCount}
-                              onChange={e => setGroupCount(e.target.value)}
-                            />
-                          </label>
-
-                          <button
-                            className="sp-primary"
-                            onClick={() => generateTournamentGroups(managedTournament)}
-                            disabled={structureBusy || tournamentGroups.length > 0}
-                          >
-                            Vytvoriť skupiny
-                          </button>
-
-                          <button
-                            onClick={() => generateGroupMatches(managedTournament)}
-                            disabled={structureBusy || !tournamentGroups.length || tournamentMatches.length > 0}
-                          >
-                            Vytvoriť zápasy skupín
-                          </button>
-                        </div>
-
-                        <div className="sp-groups-list">
+                      {structureLoading ? <p className="sp-empty">Načítavam štruktúru turnaja…</p> : (
+                        <>
                           {tournamentGroups.map(group => {
-                            const standings = calculateGroupStandings(managedTournament, group);
+                            const table = calculateGroupStandings(managedTournament, group);
+                            const groupMatches = tournamentMatches.filter(m => m.group_id === group.id);
                             return (
-                              <div className="sp-group-card" key={group.id}>
-                                <h3>{group.name}</h3>
-                                <table>
-                                  <thead>
-                                    <tr>
-                                      <th>#</th>
-                                      <th>Hráč</th>
-                                      <th>Z</th>
-                                      <th>V</th>
-                                      <th>P</th>
-                                      <th>Body</th>
-                                      <th>Legy</th>
-                                    </tr>
-                                  </thead>
-                                  <tbody>
-                                    {standings.map((row, index) => (
-                                      <tr key={row.playerId}>
-                                        <td>{index + 1}</td>
-                                        <td>{row.name}</td>
-                                        <td>{row.played}</td>
-                                        <td>{row.wins}</td>
-                                        <td>{row.losses}</td>
-                                        <td>{row.points}</td>
-                                        <td>{row.legsFor}:{row.legsAgainst}</td>
-                                      </tr>
-                                    ))}
-                                  </tbody>
-                                </table>
+                              <div className="sp-group-block" key={group.id}>
+                                <div className="sp-group-title"><h3>{group.name}</h3><span>{groupMatches.length} zápasov</span></div>
+                                <div className="sp-table-wrap"><table className="sp-standings-table">
+                                  <thead><tr><th>#</th><th>Hráč</th><th>Z</th><th>V</th><th>P</th><th>Legy</th><th>Body</th></tr></thead>
+                                  <tbody>{table.map((row, index) => <tr key={row.playerId} className={index < Number(qualifiersPerGroup) ? 'qualifies' : ''}>
+                                    <td>{index + 1}</td><td>{row.name}</td><td>{row.played}</td><td>{row.wins}</td><td>{row.losses}</td><td>{row.legsFor}:{row.legsAgainst}</td><td><strong>{row.points}</strong></td>
+                                  </tr>)}</tbody>
+                                </table></div>
+                                <div className="sp-group-matches">
+                                  {groupMatches.map(match => {
+                                    const p1 = players.find(p => p.id === match.player1_id)?.name || 'Hráč 1';
+                                    const p2 = players.find(p => p.id === match.player2_id)?.name || 'Hráč 2';
+                                    return <div className="sp-fixture" key={match.id}><span>{match.schedule_wave ? `Vlna ${match.schedule_wave}` : `Kolo ${match.round_number}`} · Terč {match.board_number || '—'}</span><strong>{p1} – {p2}</strong><b>{match.score1 ?? 0}:{match.score2 ?? 0}</b><small>{match.status || 'planned'}</small>{canManageTournaments && <button className="sp-outline sp-fixture-action" disabled={!match.player1_id || !match.player2_id || ['completed','finished'].includes(String(match.status).toLowerCase())} onClick={() => startScheduledMatch(match)}>Spustiť</button>}</div>;
+                                  })}
+                                </div>
                               </div>
                             );
                           })}
-                        </div>
-
-                        <div className="sp-playoff-controls">
-                          <label>
-                            Postupujúcich z každej skupiny
-                            <input
-                              type="number"
-                              min="1"
-                              max="8"
-                              value={qualifiersPerGroup}
-                              onChange={e => setQualifiersPerGroup(e.target.value)}
-                              placeholder="Napr. 2"
-                            />
-                          </label>
-
-                          <button
-                            className="sp-primary"
-                            onClick={() => generatePlayoff(managedTournament)}
-                            disabled={structureBusy || !tournamentGroups.length}
-                          >
-                            Vytvoriť playoff pavúk
-                          </button>
-
-                          <button
-                            onClick={() => advancePlayoff(managedTournament)}
-                            disabled={structureBusy || !tournamentMatches.some(m => !m.group_id)}
-                          >
-                            Vytvoriť ďalšie kolo playoff
-                          </button>
-                        </div>
-
-                        <div className="sp-match-list">
-                          <h3>Zápasy turnaja</h3>
-                          {tournamentMatches.map(match => (
-                            <div className="sp-list-row" key={match.id}>
-                              <div>
-                                <strong>
-                                  {match.group_id
-                                    ? `Skupina – kolo ${match.round_number}`
-                                    : `Playoff – kolo ${match.round_number}`}
-                                </strong>
-                                <small>
-                                  Zápas {match.match_number} · Terč {match.board_number || '—'}
-                                </small>
-                              </div>
-                              <span>{statusLabel(match.status)}</span>
-                              <strong>{match.score1 ?? 0} : {match.score2 ?? 0}</strong>
-                              <button
-                                onClick={() => startScheduledMatch(match)}
-                                disabled={!match.player1_id || !match.player2_id}
-                              >
-                                Spustiť zápas
-                              </button>
-                            </div>
-                          ))}
-                          {!tournamentMatches.length && (
-                            <p className="sp-empty">Zápasy zatiaľ nie sú vytvorené.</p>
-                          )}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-
-                                <div className="sp-playoff-round" key={round}>
-                                  <strong>
-                                    {round === Math.max(...tournamentMatches.filter(m => !m.group_id).map(m => Number(m.round_number)))
-                                      ? 'Finále / posledné kolo'
-                                      : `Kolo ${round}`}
-                                  </strong>
-                                  {tournamentMatches.filter(m => !m.group_id && Number(m.round_number) === round).map(match => (
-                                    <div className="sp-fixture" key={match.id}>
-                                      <span>Zápas {match.match_number}</span>
-                                      <strong>
-                                        {players.find(p => p.id === match.player1_id)?.name || 'Čaká na postup'}
-                                        {' – '}
-                                        {players.find(p => p.id === match.player2_id)?.name || 'Čaká na postup'}
-                                      </strong>
-                                      <b>{match.score1 ?? 0}:{match.score2 ?? 0}</b>
-                                      <small>{match.winner_id ? 'Ukončený' : 'Pripravený'}</small>
-                                      {canManageTournaments && (
-                                        <button
-                                          className="sp-outline sp-fixture-action"
-                                          disabled={!match.player1_id || !match.player2_id || !!match.winner_id}
-                                          onClick={() => startScheduledMatch(match)}
-                                        >
-                                          Spustiť
-                                        </button>
-                                      )}
-                                    </div>
-                                  ))}
+                          {tournamentMatches.some(m => !m.group_id) && (
+                            <div className="sp-group-block">
+                              <div className="sp-group-title"><h3>Playoff pavúk</h3><span>{tournamentMatches.filter(m => !m.group_id).length} pozícií</span></div>
+                              {[...new Set(tournamentMatches.filter(m => !m.group_id).map(m => Number(m.round_number)))].sort((a,b)=>a-b).map(round => (
+                                <div className="sp-playoff-round" key={round}><strong>{round === Math.max(...tournamentMatches.filter(m => !m.group_id).map(m => Number(m.round_number))) ? 'Finále / posledné kolo' : `Kolo ${round}`}</strong>
+                                  {tournamentMatches.filter(m => !m.group_id && Number(m.round_number) === round).map(match => <div className="sp-fixture" key={match.id}><span>Zápas {match.match_number}</span><strong>{players.find(p => p.id === match.player1_id)?.name || 'Čaká na postup'} – {players.find(p => p.id === match.player2_id)?.name || 'Čaká na postup'}</strong><b>{match.score1 ?? 0}:{match.score2 ?? 0}</b><small>{match.winner_id ? 'Ukončený' : 'Pripravený'}</small>{canManageTournaments && <button className="sp-outline sp-fixture-action" disabled={!match.player1_id || !match.player2_id || !!match.winner_id} onClick={() => startScheduledMatch(match)}>Spustiť</button>}</div>)}
                                 </div>
                               ))}
                             </div>
@@ -1458,6 +1466,165 @@ async function addPlayer(event) {
                   )}
                 </div>
               )}
+
+              <div className="sp-tournament-list">
+                {filteredTournaments.map(t => {
+                  const confirmed = getTournamentRegistrations(t.id);
+                  const waiting = getTournamentWaitlist(t.id);
+                  const myRegistration = getMyRegistration(t.id);
+                  const linkedPlayer = players.find(
+                    p => p.user_id === session.user.id && p.active
+                  );
+                  const full = t.max_players != null && confirmed.length >= Number(t.max_players);
+                  const isOpen = t.status === 'planned';
+                  const isBusy = registrationBusy === t.id;
+
+                  return (
+                    <article className="sp-tournament-card" key={t.id}>
+                      <div className="sp-tournament-card-top">
+                        <span className={`sp-status ${t.status}`}>{statusLabel(t.status)}</span>
+                        <span className="sp-game">{t.game_type || '501'}</span>
+                      </div>
+
+                      <h2>{t.name}</h2>
+                      <p className="sp-format">{formatLabel(t.format)}</p>
+
+                      <div className="sp-tournament-meta">
+                        <span><CalendarDays size={15} /> {t.event_date || 'Dátum neurčený'} {t.start_time?.slice(0, 5) || ''}</span>
+                        <span><MapPin size={15} /> {t.location || 'Miesto neurčené'}</span>
+                        <span><Users size={15} /> {t.max_players || 'Bez limitu'} hráčov</span>
+                        <span><Target size={15} /> {t.board_count} terčov</span>
+                      </div>
+
+                      <div className="sp-registration-summary">
+                        <div>
+                          <strong>{confirmed.length}</strong>
+                          <span>Prihlásení</span>
+                        </div>
+                        <div>
+                          <strong>{waiting.length}</strong>
+                          <span>Čakacia listina</span>
+                        </div>
+                        <div>
+                          <strong>
+                            {t.max_players == null
+                              ? '∞'
+                              : Math.max(0, Number(t.max_players) - confirmed.length)}
+                          </strong>
+                          <span>Voľné miesta</span>
+                        </div>
+                      </div>
+
+                      {(t.registration_opens_at || t.registration_closes_at) && (
+                        <div className="sp-registration-dates">
+                          <Clock size={14} />
+                          <span>
+                            Registrácia:
+                            {' '}
+                            {t.registration_opens_at
+                              ? new Date(t.registration_opens_at).toLocaleString('sk-SK')
+                              : 'hneď'}
+                            {' – '}
+                            {t.registration_closes_at
+                              ? new Date(t.registration_closes_at).toLocaleString('sk-SK')
+                              : 'bez termínu ukončenia'}
+                          </span>
+                        </div>
+                      )}
+
+                      <div className="sp-tournament-card-bottom">
+                        <span>Štartovné: <strong>{Number(t.entry_fee || 0).toFixed(2)} €</strong></span>
+                        {canManageTournaments && (
+                          <button className="sp-outline" onClick={() => openEditTournament(t)}>
+                            <Pencil size={15} /> Upraviť
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="sp-registration-actions">
+                        {!myRegistration && isOpen && (
+                          <button
+                            className="sp-primary sp-register-button"
+                            disabled={isBusy || !linkedPlayer}
+                            onClick={() => registerForTournament(t)}
+                          >
+                            <UserPlus size={17} />
+                            {isBusy
+                              ? 'Spracúvam…'
+                              : !linkedPlayer
+                                ? 'Najskôr prepoj hráčsky účet'
+                                : full
+                                  ? 'Prihlásiť sa na čakaciu listinu'
+                                  : 'Prihlásiť sa na turnaj'}
+                          </button>
+                        )}
+
+                        {myRegistration && (
+                          <div className="sp-my-registration">
+                            <span className={myRegistration.status === 'waitlist' ? 'sp-waiting-badge' : 'sp-registered-badge'}>
+                              {myRegistration.status === 'waitlist'
+                                ? 'Si na čakacej listine'
+                                : 'Si prihlásený na turnaj'}
+                            </span>
+                            <button
+                              className="sp-outline"
+                              disabled={isBusy}
+                              onClick={() => cancelTournamentRegistration(t)}
+                            >
+                              <UserMinus size={15} />
+                              {isBusy ? 'Spracúvam…' : 'Odhlásiť sa'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="sp-registered-list">
+                        <details>
+                          <summary>
+                            <Users size={15} />
+                            Prihlásení hráči ({confirmed.length})
+                          </summary>
+                          {confirmed.length ? (
+                            <ol>
+                              {confirmed.map((r, index) => (
+                                <li key={r.id}>
+                                  <span>{index + 1}. {r.players?.name || 'Hráč'}</span>
+                                  {r.players?.nickname && <small>{r.players.nickname}</small>}
+                                </li>
+                              ))}
+                            </ol>
+                          ) : (
+                            <p className="sp-empty-small">Zatiaľ nie je prihlásený žiadny hráč.</p>
+                          )}
+                        </details>
+
+                        {waiting.length > 0 && (
+                          <details>
+                            <summary>
+                              <Clock size={15} />
+                              Čakacia listina ({waiting.length})
+                            </summary>
+                            <ol>
+                              {waiting.map((r, index) => (
+                                <li key={r.id}>
+                                  <span>{index + 1}. {r.players?.name || 'Hráč'}</span>
+                                  {r.players?.nickname && <small>{r.players.nickname}</small>}
+                                </li>
+                              ))}
+                            </ol>
+                          </details>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+
+                {!filteredTournaments.length && (
+                  <div className="sp-empty-panel">V tejto kategórii zatiaľ nie sú žiadne turnaje.</div>
+                )}
+              </div>
+
+
             </>
           )}
 
@@ -1766,8 +1933,6 @@ async function addPlayer(event) {
           background:#0a1221;
           border-right:1px solid var(--line);
           padding:25px 16px;
-        }
-
           display:flex;
           flex-direction:column;
           min-height:100vh;
@@ -2088,7 +2253,6 @@ async function addPlayer(event) {
         }
         .sp-registration-summary {
           display:grid;
-
           grid-template-columns:repeat(3,1fr);
           gap:8px;
           margin-top:18px;
