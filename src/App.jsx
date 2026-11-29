@@ -1772,8 +1772,8 @@ function App() {
                   <div className="sp-structure-heading">
                     <div>
                       <span className="sp-kicker">RIADENIE SÚŤAŽE</span>
-                      <h2>Skupiny a playoff</h2>
-                      <p>Panel je dostupný hneď na začiatku stránky. Vyber turnaj, rozlosuj hráčov do skupín, vytvor zápasy a po ich potvrdení priprav playoff.</p>
+                      <h2>Riadenie turnaja</h2>
+                      <p>Najskôr prebieha prihlasovanie. Po jeho uzavretí vyber systém súťaže, nastav skupiny a postupujúcich a vytvor zápasy.</p>
                     </div>
                     <select value={managingTournamentId || ''} onChange={e => {
                       const selected = tournaments.find(t => t.id === e.target.value);
@@ -1791,7 +1791,7 @@ function App() {
                   </div>
                   {managedTournament && (
                     <>
-                      {managedTournament.settings?.setup_locked === true ? (
+                      {managedTournament.settings?.registration_closed !== true ? (
                         <div className="sp-structure-controls">
                           <div className="sp-structure-meta" style={{ gridColumn: '1 / -1' }}>
                             Prihlásení hráči: <strong>{getTournamentRegistrations(managedTournament.id).length}</strong>.
