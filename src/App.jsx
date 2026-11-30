@@ -879,6 +879,47 @@ function App() {
     }
   }
 
+  async function prepareTournamentForRedraw(tournament) {
+    // Rozlosovanie je dostupné aj pri starších/skúšobných turnajoch.
+    // Odohrané zápasy nikdy nemažeme ani neprepisujeme.
+    const [{ data: existingMatches, error: matchesError }, { data: existingGroups, error: groupsError }] = await Promise.all([
+      supabase.from('matches').select('id, player1_id, player2_id, score1, score2, winner_id, status').eq('tournament_id', tournament.id),
+      supabase.from('tournament_groups').select('id').eq('tournament_id', tournament.id),
+    ]);
+    if (matchesError) throw matchesError;
+    if (groupsError) throw groupsError;
+    const played = (existingMatches || []).filter(match => {
+      const status = String(match.status || '').toLowerCase();
+      const hasTwoPlayers = !!match.player1_id && !!match.player2_id;
+      return hasTwoPlayers && (['completed', 'finished'].includes(status) || match.winner_id || Number(match.score1 || 0) > 0 || Number(match.score2 || 0) > 0);
+    });
+    if (played.length) {
+      throw new Error(`Turnaj obsahuje ${played.length} odohraných zápasov. Rozlosovanie je zablokované, aby sa zachovali výsledky a štatistiky.`);
+    }
+    const hasStructure = (existingMatches || []).length > 0 || (existingGroups || []).length > 0;
+    if (hasStructure) {
+      const confirmed = window.confirm(`Turnaj „${tournament.name}“ už má vytvorené rozlosovanie. Môžem odstrániť iba neodohrané zápasy a prázdne skupiny a vytvoriť nové rozlosovanie? Výsledky odohraných zápasov sa nemažú.`);
+      if (!confirmed) return false;
+      if ((existingMatches || []).length) {
+        const { error } = await supabase.from('matches').delete().eq('tournament_id', tournament.id);
+        if (error) throw error;
+      }
+      if ((existingGroups || []).length) {
+        const { error } = await supabase.from('tournament_groups').delete().eq('tournament_id', tournament.id);
+        if (error) throw error;
+      }
+      const { error: registrationError } = await supabase.from('tournament_registrations')
+        .update({ group_id: null }).eq('tournament_id', tournament.id);
+      if (registrationError) throw registrationError;
+      setTournamentMatches([]);
+      setTournamentGroups([]);
+      await loadRegistrations();
+    } else if (!window.confirm(`Vytvoriť rozlosovanie pre turnaj „${tournament.name}“?`)) {
+      return false;
+    }
+    return true;
+  }
+
   async function generateDirectKnockout(tournament) {
     if (!canManageTournaments || !tournament) return;
     const entrants = getTournamentRegistrations(tournament.id);
@@ -886,13 +927,10 @@ function App() {
       setMessage('Na vyraďovací pavúk sú potrební aspoň 2 hráči.');
       return;
     }
-    if (tournamentMatches.length || tournamentGroups.length) {
-      setMessage('Turnaj už má vytvorenú štruktúru. Nový pavúk sa nevytvorí, aby sa neprepísali dáta.');
-      return;
-    }
-    if (!window.confirm(`Vytvoriť priamy vyraďovací pavúk pre ${entrants.length} hráčov?`)) return;
     setStructureBusy(true);
     try {
+      const ready = await prepareTournamentForRedraw(tournament);
+      if (!ready) return;
       const draw = shuffled(entrants);
       const boardCount = Math.max(1, Number(tournament.board_count) || 1);
       const rows = [];
@@ -944,15 +982,14 @@ function App() {
       return;
     }
     const count = Math.max(1, Math.min(Number(groupCount) || 1, entrants.length));
-    if (tournamentGroups.length || tournamentMatches.length) {
-      setMessage('Turnaj už má vytvorenú štruktúru. Najskôr ju treba bezpečne vyhodnotiť; automatické prepísanie zápasov je zablokované.');
-      return;
-    }
     const drawMethod = tournament.settings?.draw_method || 'random';
-    if (!window.confirm(`Vytvoriť ${count} ${count === 1 ? 'skupinu' : 'skupiny'} pre ${entrants.length} hráčov? Spôsob rozdelenia: ${drawMethod === 'manual' ? 'ručne zatiaľ nie je podporované' : drawMethod === 'ranking' ? 'podľa rebríčka (náhodné rozdelenie zatiaľ)' : 'náhodne'}.`)) return;
     if (drawMethod === 'manual' || drawMethod === 'ranking') { setMessage('Tento spôsob rozdelenia ešte nie je implementovaný. Zvoľ zatiaľ náhodné rozlosovanie.'); return; }
     setStructureBusy(true);
     try {
+      const ready = await prepareTournamentForRedraw(tournament);
+      if (!ready) return;
+      const confirmed = window.confirm(`Rozlosovať ${entrants.length} hráčov do ${count} ${count === 1 ? 'skupiny' : 'skupín'}? Spôsob: náhodne.`);
+      if (!confirmed) return;
       const createdGroups = [];
       for (let i = 0; i < count; i++) {
         const { data, error } = await supabase.from('tournament_groups')
@@ -1417,6 +1454,10 @@ function App() {
         .includes(search.toLowerCase());
 
       return matchesStatus && matchesSearch;
+    }).sort((a, b) => {
+      const dateA = new Date(a.created_at || a.createdAt || a.event_date || 0).getTime();
+      const dateB = new Date(b.created_at || b.createdAt || b.event_date || 0).getTime();
+      return dateB - dateA;
     });
   }, [tournaments, tournamentFilter, search]);
 
@@ -2024,12 +2065,12 @@ function App() {
                       )}
                       <div className="sp-structure-actions">
                         {managedTournament.format === 'single_elimination' ? (
-                          <button className="sp-primary" disabled={structureBusy || structureLoading || !!tournamentMatches.length} onClick={() => generateDirectKnockout(managedTournament)}>
-                            {structureBusy ? 'Spracúvam…' : 'Vytvoriť vyraďovací pavúk'}
+                          <button className="sp-primary" disabled={structureBusy || structureLoading} onClick={() => generateDirectKnockout(managedTournament)}>
+                            {structureBusy ? 'Spracúvam…' : 'Spárovať / vytvoriť pavúk'}
                           </button>
                         ) : (
-                          <button className="sp-primary" disabled={structureBusy || structureLoading || !!tournamentGroups.length} onClick={() => generateTournamentGroups(managedTournament)}>
-                            {structureBusy ? 'Spracúvam…' : '1. Rozlosovať skupiny'}
+                          <button className="sp-primary" disabled={structureBusy || structureLoading} onClick={() => generateTournamentGroups(managedTournament)}>
+                            {structureBusy ? 'Spracúvam…' : '1. Spárovať / rozlosovať skupiny'}
                           </button>
                         )}
                         {managedTournament.format !== 'single_elimination' && (
