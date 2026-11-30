@@ -792,19 +792,40 @@ function App() {
   const managedTournament = tournaments.find(t => t.id === managingTournamentId) || null;
 
   async function openTournamentStructure(tournament) {
+    if (!tournament?.id) return;
     setManagingTournamentId(tournament.id);
     setStructureLoading(true);
-    const [{ data: groups, error: groupsError }, { data: matches, error: matchesError }] = await Promise.all([
-      supabase.from('tournament_groups').select('*').eq('tournament_id', tournament.id).order('name'),
-      supabase.from('matches').select('*').eq('tournament_id', tournament.id).order('round_number').order('match_number'),
-    ]);
-    if (groupsError) setMessage('Chyba pri načítaní skupín: ' + groupsError.message);
-    if (matchesError) setMessage('Chyba pri načítaní zápasov turnaja: ' + matchesError.message);
-    setTournamentMatches(matches || []);
-    setTournamentGroups(groups || []);
-    setGroupCount(Math.max(1, (groups || []).length || Number(tournament.settings?.group_count) || 1));
-    setQualifiersPerGroup(String(tournament.settings?.qualifiers_per_group ?? ''));
-    setStructureLoading(false);
+    try {
+      const [{ data: groups, error: groupsError }, { data: matches, error: matchesError }] = await Promise.all([
+        supabase.from('tournament_groups').select('*').eq('tournament_id', tournament.id).order('name'),
+        supabase.from('matches').select('*').eq('tournament_id', tournament.id).order('round_number').order('match_number'),
+      ]);
+      if (groupsError) setMessage('Chyba pri načítaní skupín: ' + groupsError.message);
+      if (matchesError) setMessage('Chyba pri načítaní zápasov turnaja: ' + matchesError.message);
+      setTournamentMatches(matches || []);
+      setTournamentGroups(groups || []);
+      setGroupCount(Math.max(1, (groups || []).length || Number(tournament.settings?.group_count) || 1));
+      setQualifiersPerGroup(String(tournament.settings?.qualifiers_per_group ?? ''));
+      setCompetitionRules({
+        game_rule: tournament.settings?.game_rule || 'double_out',
+        legs_per_match: Number(tournament.settings?.legs_per_match ?? 3),
+        sets_per_match: Number(tournament.settings?.sets_per_match ?? 1),
+      });
+    } catch (error) {
+      setMessage('Správu turnaja sa nepodarilo načítať: ' + error.message);
+    } finally {
+      setStructureLoading(false);
+    }
+  }
+
+  async function handleManageTournament(tournament) {
+    // Panel riadenia je nad zoznamom kariet; po kliknutí na karte
+    // používateľa automaticky presunieme k panelu, aby bolo vidieť výsledok.
+    document.getElementById('sp-tournament-management')?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    });
+    await openTournamentStructure(tournament);
   }
 
   async function closeRegistrationAndPrepareFormat(tournament) {
@@ -1874,7 +1895,7 @@ function App() {
               </div>
 
               {canManageTournaments && (
-                <div className="sp-panel sp-structure-panel">
+                <div id="sp-tournament-management" className="sp-panel sp-structure-panel">
                   <div className="sp-structure-heading">
                     <div>
                       <span className="sp-kicker">RIADENIE SÚŤAŽE</span>
@@ -2135,7 +2156,7 @@ function App() {
                         <span>Štartovné: <strong>{Number(t.entry_fee || 0).toFixed(2)} €</strong></span>
                         {canManageTournaments && (
                           <div className="sp-card-admin-actions">
-                            <button className="sp-outline" onClick={() => openTournamentStructure(t)}>
+                            <button type="button" className="sp-outline" onClick={() => handleManageTournament(t)}>
                               <Settings size={15} /> Spravovať
                             </button>
                             <button className="sp-outline" onClick={() => openEditTournament(t)}>
