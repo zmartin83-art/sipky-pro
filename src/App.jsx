@@ -154,9 +154,11 @@ function App() {
   const [competitionRules, setCompetitionRules] = useState({ game_rule: 'double_out', legs_per_match: 3, sets_per_match: 1 });
   const [structureLoading, setStructureLoading] = useState(false);
   const [structureBusy, setStructureBusy] = useState(false);
+  const [forfeitBusyId, setForfeitBusyId] = useState(null);
 
   const canManagePlayers = role === 'admin' || role === 'owner';
   const canManageTournaments = role === 'admin' || role === 'owner';
+  const canConfirmForfeit = role === 'admin' || role === 'owner' || role === 'organizer';
 
   useEffect(() => {
     if (!supabase) {
@@ -499,7 +501,7 @@ function App() {
 
     const { data, error } = await supabase
       .from('players')
-      .select('id, club_id, name, nickname, active, user_id')
+      .select('id, club_id, name, nickname, active, user_id, auth_user_id')
       .eq('club_id', clubId)
       .order('name');
 
@@ -972,6 +974,86 @@ function App() {
     }
   }
 
+  function isAssignedReferee(match) {
+    if (!match?.referee_player_id || !session?.user?.id) return false;
+    const referee = players.find(player => player.id === match.referee_player_id);
+    return referee?.user_id === session.user.id || referee?.auth_user_id === session.user.id;
+  }
+
+  async function refreshAfterForfeit(match, tournament, confirmed) {
+    if (!tournament?.id) return;
+    await openTournamentStructure(tournament);
+    if (confirmed && !match.group_id) {
+      const { data: freshMatches, error } = await supabase
+        .from('matches').select('*').eq('tournament_id', tournament.id)
+        .order('round_number').order('match_number');
+      if (error) {
+        setMessage('Kontumácia je uložená, ale playoff sa nepodarilo obnoviť: ' + error.message);
+        return;
+      }
+      setTournamentMatches(freshMatches || []);
+      await advancePlayoff(tournament, freshMatches || []);
+    }
+  }
+
+  async function proposeMatchForfeit(match) {
+    if (!match?.id || forfeitBusyId) return;
+    const choice = window.prompt(
+      `V prospech koho kontumovať zápas?\n1 – ${getTournamentPlayerName(match.player1_id, managedTournament?.id)}\n2 – ${getTournamentPlayerName(match.player2_id, managedTournament?.id)}\n\nZadaj 1 alebo 2.`
+    );
+    if (choice === null) return;
+    const selected = choice.trim();
+    if (!['1', '2'].includes(selected)) {
+      setMessage('Neplatná voľba. Zadaj 1 alebo 2.');
+      return;
+    }
+    const reason = window.prompt('Uveď dôvod kontumácie:');
+    if (reason === null || reason.trim().length < 3) {
+      setMessage('Dôvod kontumácie musí mať aspoň 3 znaky.');
+      return;
+    }
+    setForfeitBusyId(match.id);
+    try {
+      const winnerId = selected === '1' ? match.player1_id : match.player2_id;
+      const { error } = await supabase.rpc('sp_propose_match_forfeit', {
+        p_match_id: match.id,
+        p_winner_id: winnerId,
+        p_reason: reason.trim(),
+      });
+      if (error) throw error;
+
+      if (canConfirmForfeit) {
+        const { error: confirmError } = await supabase.rpc('sp_confirm_match_forfeit', { p_match_id: match.id });
+        if (confirmError) throw confirmError;
+        setMessage('Zápas bol kontumovaný. Víťaz bol započítaný do výsledkov.');
+        await refreshAfterForfeit(match, managedTournament, true);
+      } else {
+        setMessage('Návrh kontumácie bol odoslaný organizátorovi na schválenie.');
+        await refreshAfterForfeit(match, managedTournament, false);
+      }
+    } catch (error) {
+      setMessage('Kontumáciu sa nepodarilo spracovať: ' + (error?.message || 'Neznáma chyba'));
+    } finally {
+      setForfeitBusyId(null);
+    }
+  }
+
+  async function confirmMatchForfeit(match) {
+    if (!match?.id || !canConfirmForfeit || forfeitBusyId) return;
+    if (!window.confirm('Potvrdiť navrhnutú kontumáciu? Víťaz bude započítaný do tabuľky alebo playoff.')) return;
+    setForfeitBusyId(match.id);
+    try {
+      const { error } = await supabase.rpc('sp_confirm_match_forfeit', { p_match_id: match.id });
+      if (error) throw error;
+      setMessage('Kontumácia bola potvrdená a výsledok započítaný.');
+      await refreshAfterForfeit(match, managedTournament, true);
+    } catch (error) {
+      setMessage('Kontumáciu sa nepodarilo potvrdiť: ' + (error?.message || 'Neznáma chyba'));
+    } finally {
+      setForfeitBusyId(null);
+    }
+  }
+
   async function handleManageTournament(tournament) {
     // Panel riadenia je nad zoznamom kariet; po kliknutí na karte
     // používateľa automaticky presunieme k panelu, aby bolo vidieť výsledok.
@@ -1353,7 +1435,6 @@ function App() {
 
   async function advancePlayoff(tournament, sourceMatches = null) {
     if (!canManageTournaments || !tournament) return;
-
     setStructureBusy(true);
     try {
       // Vždy pracujeme s čerstvými údajmi z databázy, nie so starým React state.
@@ -2314,7 +2395,9 @@ function App() {
                                   {groupMatches.map(match => {
                                     const p1 = getTournamentPlayerName(match.player1_id, managedTournament.id);
                                     const p2 = getTournamentPlayerName(match.player2_id, managedTournament.id);
-                                    return <div className="sp-fixture" key={match.id}><span>{match.schedule_wave ? `Vlna ${match.schedule_wave}` : `Kolo ${match.round_number}`} · Terč {match.board_number || '—'}</span><strong>{p1} – {p2}</strong><b>{match.score1 ?? 0}:{match.score2 ?? 0}</b><small>{match.status || 'planned'}</small>{canManageTournaments && <button className="sp-outline sp-fixture-action" disabled={!match.player1_id || !match.player2_id || ['completed','finished'].includes(String(match.status).toLowerCase())} onClick={() => startScheduledMatch(match)}>Spustiť</button>}</div>;
+                                    const isFinished = ['completed','finished'].includes(String(match.status).toLowerCase());
+                                    const canPropose = canConfirmForfeit || isAssignedReferee(match);
+                                    return <div className="sp-fixture" key={match.id}><span>{match.schedule_wave ? `Vlna ${match.schedule_wave}` : `Kolo ${match.round_number}`} · Terč {match.board_number || '—'}</span><strong>{p1} – {p2}</strong><b>{match.score1 ?? 0}:{match.score2 ?? 0}</b><small>{match.is_forfeit ? 'KONTUMÁCIA' : match.forfeit_proposed_winner_id ? 'Čaká na potvrdenie kontumácie' : match.status || 'planned'}</small>{canManageTournaments && <button className="sp-outline sp-fixture-action" disabled={!match.player1_id || !match.player2_id || isFinished || !!match.forfeit_proposed_winner_id} onClick={() => startScheduledMatch(match)}>Spustiť</button>}{canPropose && !isFinished && !match.is_forfeit && !match.forfeit_proposed_winner_id && <button className="sp-outline sp-fixture-action" disabled={forfeitBusyId === match.id} onClick={() => proposeMatchForfeit(match)}>{forfeitBusyId === match.id ? 'Spracúvam…' : canConfirmForfeit ? 'Kontumovať' : 'Navrhnúť kontumáciu'}</button>}{canConfirmForfeit && match.forfeit_proposed_winner_id && !isFinished && <button className="sp-primary sp-fixture-action" disabled={forfeitBusyId === match.id} onClick={() => confirmMatchForfeit(match)}>{forfeitBusyId === match.id ? 'Potvrdzujem…' : `Potvrdiť: ${getTournamentPlayerName(match.forfeit_proposed_winner_id, managedTournament.id)}`}</button>}</div>;
                                   })}
                                 </div>
                               </div>
@@ -2325,7 +2408,7 @@ function App() {
                               <div className="sp-group-title"><h3>Playoff pavúk</h3><span>{tournamentMatches.filter(m => !m.group_id).length} pozícií</span></div>
                               {[...new Set(tournamentMatches.filter(m => !m.group_id).map(m => Number(m.round_number)))].sort((a,b)=>a-b).map(round => (
                                 <div className="sp-playoff-round" key={round}><strong>{round === Math.max(...tournamentMatches.filter(m => !m.group_id).map(m => Number(m.round_number))) ? 'Finále / posledné kolo' : `Kolo ${round}`}</strong>
-                                  {tournamentMatches.filter(m => !m.group_id && Number(m.round_number) === round).map(match => <div className="sp-fixture" key={match.id}><span>Zápas {match.match_number}</span><strong>{getTournamentPlayerName(match.player1_id, managedTournament.id)} – {getTournamentPlayerName(match.player2_id, managedTournament.id)}</strong><b>{match.score1 ?? 0}:{match.score2 ?? 0}</b><small>{match.winner_id ? 'Ukončený' : 'Pripravený'}</small>{canManageTournaments && <button className="sp-outline sp-fixture-action" disabled={!match.player1_id || !match.player2_id || !!match.winner_id} onClick={() => startScheduledMatch(match)}>Spustiť</button>}</div>)}
+                                  {tournamentMatches.filter(m => !m.group_id && Number(m.round_number) === round).map(match => { const isFinished = ['completed','finished'].includes(String(match.status).toLowerCase()) || !!match.winner_id; const canPropose = canConfirmForfeit || isAssignedReferee(match); return <div className="sp-fixture" key={match.id}><span>Zápas {match.match_number}</span><strong>{getTournamentPlayerName(match.player1_id, managedTournament.id)} – {getTournamentPlayerName(match.player2_id, managedTournament.id)}</strong><b>{match.score1 ?? 0}:{match.score2 ?? 0}</b><small>{match.is_forfeit ? 'KONTUMÁCIA' : match.forfeit_proposed_winner_id ? 'Čaká na potvrdenie kontumácie' : match.winner_id ? 'Ukončený' : 'Pripravený'}</small>{canManageTournaments && <button className="sp-outline sp-fixture-action" disabled={!match.player1_id || !match.player2_id || isFinished || !!match.forfeit_proposed_winner_id} onClick={() => startScheduledMatch(match)}>Spustiť</button>}{canPropose && !isFinished && !match.forfeit_proposed_winner_id && <button className="sp-outline sp-fixture-action" disabled={forfeitBusyId === match.id} onClick={() => proposeMatchForfeit(match)}>{forfeitBusyId === match.id ? 'Spracúvam…' : canConfirmForfeit ? 'Kontumovať' : 'Navrhnúť kontumáciu'}</button>}{canConfirmForfeit && match.forfeit_proposed_winner_id && !isFinished && <button className="sp-primary sp-fixture-action" disabled={forfeitBusyId === match.id} onClick={() => confirmMatchForfeit(match)}>{forfeitBusyId === match.id ? 'Potvrdzujem…' : `Potvrdiť: ${getTournamentPlayerName(match.forfeit_proposed_winner_id, managedTournament.id)}`}</button>}</div>; })}
                                 </div>
                               ))}
                             </div>
@@ -2789,7 +2872,6 @@ function App() {
                 Počet hráčov
                 <input type="number" min="2" value={tournamentForm.max_players} onChange={e => setTournamentForm({ ...tournamentForm, max_players: e.target.value })} />
               </label>
-
               <label>
                 Štartovné (€)
                 <input type="number" min="0" step="0.01" value={tournamentForm.entry_fee} onChange={e => setTournamentForm({ ...tournamentForm, entry_fee: e.target.value })} />
@@ -3506,3 +3588,5 @@ function App() {
 }
 
 export default App;
+
+
