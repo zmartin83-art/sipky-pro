@@ -8,6 +8,7 @@ export default function TabletMode({ club, tournaments = [], players = [] }) {
   const [tournamentId, setTournamentId] = useState('');
   const [boardNumber, setBoardNumber] = useState('');
   const [matches, setMatches] = useState([]);
+  const [tournamentPlayerNames, setTournamentPlayerNames] = useState({});
   const [activeMatch, setActiveMatch] = useState(null);
   const [activeFreePlay, setActiveFreePlay] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -25,8 +26,11 @@ export default function TabletMode({ club, tournaments = [], players = [] }) {
   );
 
   const playerMap = useMemo(
-    () => Object.fromEntries(players.map(p => [p.id, p.name])),
-    [players]
+    () => ({
+      ...Object.fromEntries(players.map(p => [p.id, p.name])),
+      ...tournamentPlayerNames,
+    }),
+    [players, tournamentPlayerNames]
   );
 
   const loadMatches = useCallback(async () => {
@@ -67,6 +71,20 @@ export default function TabletMode({ club, tournaments = [], players = [] }) {
       if (queryError) throw queryError;
 
       setMatches(data || []);
+
+      // Mená načítame podľa ID hráčov použitých v tomto turnaji.
+      // RPC používa SECURITY DEFINER a kontroluje oprávnenie správcu turnaja,
+      // takže funguje aj pri voľných hráčoch, ktorých RLS bežne skryje.
+      const { data: nameRows, error: namesError } = await supabase.rpc(
+        'get_tournament_player_names',
+        { p_tournament_id: tournamentId }
+      );
+      if (namesError) throw namesError;
+
+      const resolvedNames = Object.fromEntries(
+        (nameRows || []).map(row => [row.player_id, row.player_name])
+      );
+      setTournamentPlayerNames(resolvedNames);
       setLastUpdated(new Date());
     } catch (err) {
       setError(`Rozpis sa nepodarilo načítať: ${err.message}`);
@@ -240,6 +258,7 @@ export default function TabletMode({ club, tournaments = [], players = [] }) {
                 setTournamentId(e.target.value);
                 setBoardNumber('');
                 setMatches([]);
+                setTournamentPlayerNames({});
                 setError('');
               }}
             >
