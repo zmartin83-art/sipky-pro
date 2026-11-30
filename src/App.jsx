@@ -82,6 +82,8 @@ const STATUS = [
   { id: 'ongoing', label: 'Prebiehajúce', color: 'green', icon: Target },
   { id: 'completed', label: 'Ukončené', color: 'silver', icon: CheckCircle2 },
   { id: 'cancelled', label: 'Zrušené', color: 'red', icon: X },
+  { id: 'archived', label: 'Archív', color: 'silver', icon: Clock },
+  { id: 'removed', label: 'Odstránené', color: 'red', icon: X },
 ];
 
 
@@ -454,6 +456,49 @@ function App() {
       loadRegistrations(),
       loadPlayers(),
     ]);
+  }
+
+  async function setTournamentListState(tournament, nextState) {
+    if (!canManageTournaments || !tournament) return;
+    const labels = {
+      archived: 'archivovať',
+      active: 'obnoviť do aktuálnych turnajov',
+      removed: 'odstrániť zo zoznamu',
+    };
+    const hasPlayedMatches = (await supabase.from('matches')
+      .select('id', { count: 'exact', head: true })
+      .eq('tournament_id', tournament.id)
+      .in('status', ['completed', 'finished'])).count || 0;
+
+    if (nextState === 'removed' && hasPlayedMatches > 0) {
+      setMessage('Turnaj má odohrané zápasy. Trvalé vymazanie je zablokované; môžeš ho archivovať. Výsledky a štatistiky zostanú zachované.');
+      return;
+    }
+    const verb = labels[nextState] || 'upraviť';
+    if (!window.confirm(`Naozaj chceš ${verb} turnaj „${tournament.name}“? Zápasy, výsledky a štatistiky hráčov sa nebudú mazať.`)) return;
+
+    const nextSettings = { ...(tournament.settings || {}), list_state: nextState };
+    const { data, error } = await supabase.from('tournaments')
+      .update({ settings: nextSettings })
+      .eq('id', tournament.id)
+      .select('id, settings')
+      .single();
+    if (error) {
+      setMessage('Zmenu turnaja sa nepodarilo uložiť: ' + error.message);
+      return;
+    }
+    setTournaments(current => current.map(item => item.id === tournament.id
+      ? { ...item, settings: data.settings } : item));
+    if (managingTournamentId === tournament.id && nextState !== 'active') {
+      setManagingTournamentId(null);
+      setTournamentGroups([]);
+      setTournamentMatches([]);
+    }
+    setMessage(nextState === 'archived'
+      ? 'Turnaj bol archivovaný. História a štatistiky zostali zachované.'
+      : nextState === 'removed'
+        ? 'Turnaj bol skrytý zo zoznamu. Dáta zápasov a štatistiky zostali zachované.'
+        : 'Turnaj bol obnovený medzi aktuálne turnaje.');
   }
 
   async function handleAuth(event) {
@@ -1329,14 +1374,22 @@ function App() {
   const tournamentStats = useMemo(() => STATUS.map(item => ({
     ...item,
     count: item.id === 'all'
-      ? tournaments.length
-      : tournaments.filter(t => t.status === item.id).length,
+      ? tournaments.filter(t => (t.settings?.list_state || 'active') === 'active').length
+      : item.id === 'archived' || item.id === 'removed'
+        ? tournaments.filter(t => (t.settings?.list_state || 'active') === item.id).length
+        : tournaments.filter(t => (t.settings?.list_state || 'active') === 'active' && t.status === item.id).length,
   })), [tournaments]);
 
   const filteredTournaments = useMemo(() => {
     return tournaments.filter(t => {
-      const matchesStatus =
-        tournamentFilter === 'all' || t.status === tournamentFilter;
+      const listState = t.settings?.list_state || 'active';
+      const matchesStatus = tournamentFilter === 'all'
+        ? listState === 'active'
+        : tournamentFilter === 'archived'
+          ? listState === 'archived'
+          : tournamentFilter === 'removed'
+            ? listState === 'removed'
+            : listState === 'active' && t.status === tournamentFilter;
 
       const matchesSearch = `${t.name} ${t.location || ''}`
         .toLowerCase()
@@ -1449,7 +1502,7 @@ function App() {
 
   if (!club) {
     const myRegistrationFor = tournament => registrations.find(r => r.tournament_id === tournament.id && ['registered', 'confirmed', 'waitlist'].includes(r.status));
-    const openTournaments = tournaments.filter(t => ['planned', 'ongoing'].includes(String(t.status || '').toLowerCase()));
+    const openTournaments = tournaments.filter(t => ['planned', 'ongoing'].includes(String(t.status || '').toLowerCase()) && (t.settings?.list_state || 'active') === 'active');
     return (
       <div className="sp-app sp-standalone-app">
         <aside className="sp-sidebar">
@@ -1826,7 +1879,7 @@ function App() {
                     <div>
                       <span className="sp-kicker">RIADENIE SÚŤAŽE</span>
                       <h2>Riadenie turnaja</h2>
-                      <p>Najskôr prebieha prihlasovanie. Po jeho uzavretí vyber systém súťaže, nastav skupiny a postupujúcich a vytvor zápasy.</p>
+                      <p>Spravuj prihlásených hráčov a nastavenia súťaže. Archivácia a odstránenie zo zoznamu nemenia výsledky ani štatistiky hráčov.</p>
                     </div>
                     <select value={managingTournamentId || ''} onChange={e => {
                       const selected = tournaments.find(t => t.id === e.target.value);
@@ -1834,8 +1887,8 @@ function App() {
                       else { setManagingTournamentId(null); setTournamentGroups([]); setTournamentMatches([]); }
                     }}>
                       <option value="">Vyber turnaj</option>
-                      {tournaments.map(t => (
-                        <option key={t.id} value={t.id}>{t.name}</option>
+                      {tournaments.filter(t => (t.settings?.list_state || 'active') !== 'removed').map(t => (
+                        <option key={t.id} value={t.id}>{t.name}{t.settings?.list_state === 'archived' ? ' (archív)' : ''}</option>
                       ))}
                     </select>
                     {!tournaments.length && (
@@ -2081,9 +2134,24 @@ function App() {
                       <div className="sp-tournament-card-bottom">
                         <span>Štartovné: <strong>{Number(t.entry_fee || 0).toFixed(2)} €</strong></span>
                         {canManageTournaments && (
-                          <button className="sp-outline" onClick={() => openEditTournament(t)}>
-                            <Pencil size={15} /> Upraviť
-                          </button>
+                          <div className="sp-card-admin-actions">
+                            <button className="sp-outline" onClick={() => openTournamentStructure(t)}>
+                              <Settings size={15} /> Spravovať
+                            </button>
+                            <button className="sp-outline" onClick={() => openEditTournament(t)}>
+                              <Pencil size={15} /> Upraviť
+                            </button>
+                            {(t.settings?.list_state || 'active') === 'archived' ? (
+                              <button className="sp-outline" onClick={() => setTournamentListState(t, 'active')}>Obnoviť</button>
+                            ) : (t.settings?.list_state || 'active') === 'removed' ? (
+                              <button className="sp-outline" onClick={() => setTournamentListState(t, 'active')}>Obnoviť</button>
+                            ) : (
+                              <>
+                                <button className="sp-outline" onClick={() => setTournamentListState(t, 'archived')}>Archivovať</button>
+                                <button className="sp-outline" onClick={() => setTournamentListState(t, 'removed')}>Odstrániť</button>
+                              </>
+                            )}
+                          </div>
                         )}
                       </div>
 
@@ -2768,6 +2836,9 @@ function App() {
         }
         .sp-tournament-meta span { display:flex; align-items:center; gap:7px; }
         .sp-tournament-meta svg { color:var(--gold); }
+        .sp-card-admin-actions { display:flex; flex-wrap:wrap; gap:7px; justify-content:flex-end; }
+        .sp-card-admin-actions .sp-outline { font-size:11px; }
+        @media(max-width:760px) { .sp-card-admin-actions { justify-content:flex-start; } }
         .sp-tournament-card-bottom {
           display:flex;
           align-items:center;
