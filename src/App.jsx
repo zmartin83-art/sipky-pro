@@ -901,6 +901,18 @@ function App() {
     if (hasStructure) {
       const confirmed = window.confirm(`Turnaj „${tournament.name}“ už má vytvorené rozlosovanie. Môžem odstrániť iba neodohrané zápasy a prázdne skupiny a vytvoriť nové rozlosovanie? Výsledky odohraných zápasov sa nemažú.`);
       if (!confirmed) return false;
+      // Najprv bezpečne odpojíme registrácie od starých skupín cez
+      // kontrolovanú SECURITY DEFINER RPC funkciu. Priamy UPDATE blokovalo RLS.
+      const { data: registrationRows, error: registrationReadError } = await supabase
+        .from('tournament_registrations').select('id').eq('tournament_id', tournament.id);
+      if (registrationReadError) throw registrationReadError;
+      if ((registrationRows || []).length) {
+        const { error: clearError } = await supabase.rpc('sp_assign_tournament_registration_groups', {
+          p_tournament_id: tournament.id,
+          p_assignments: registrationRows.map(row => ({ registration_id: row.id, group_id: null })),
+        });
+        if (clearError) throw clearError;
+      }
       if ((existingMatches || []).length) {
         const { error } = await supabase.from('matches').delete().eq('tournament_id', tournament.id);
         if (error) throw error;
@@ -909,9 +921,6 @@ function App() {
         const { error } = await supabase.from('tournament_groups').delete().eq('tournament_id', tournament.id);
         if (error) throw error;
       }
-      const { error: registrationError } = await supabase.from('tournament_registrations')
-        .update({ group_id: null }).eq('tournament_id', tournament.id);
-      if (registrationError) throw registrationError;
       setTournamentMatches([]);
       setTournamentGroups([]);
       await loadRegistrations();
@@ -1000,15 +1009,15 @@ function App() {
         createdGroups.push(data);
       }
       const draw = shuffled(entrants);
-      const updates = draw.map((registration, index) => ({
-        id: registration.id,
+      const assignments = draw.map((registration, index) => ({
+        registration_id: registration.id,
         group_id: createdGroups[index % count].id,
       }));
-      for (const item of updates) {
-        const { error } = await supabase.from('tournament_registrations')
-          .update({ group_id: item.group_id }).eq('id', item.id);
-        if (error) throw error;
-      }
+      const { error: assignmentError } = await supabase.rpc('sp_assign_tournament_registration_groups', {
+        p_tournament_id: tournament.id,
+        p_assignments: assignments,
+      });
+      if (assignmentError) throw assignmentError;
       setTournamentGroups(createdGroups);
       setTournamentMatches([]);
       setMessage(`Rozlosovanie dokončené. ${entrants.length} hráčov bolo rozdelených do ${count} skupín.`);
