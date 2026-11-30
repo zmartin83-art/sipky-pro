@@ -87,6 +87,15 @@ export default function PublicTournament({ token }) {
   }), [data]);
 
   const matches = data?.matches || [];
+  const isForfeit = m => m?.is_forfeit === true || m?.is_forfeit === 'true';
+  const winnerName = m =>
+    m?.winner_name ||
+    (m?.winner_id === m?.player1_id
+      ? (m?.player1_name || playerNames[m?.player1_id])
+      : m?.winner_id === m?.player2_id
+        ? (m?.player2_name || playerNames[m?.player2_id])
+        : null) ||
+    'určený víťaz';
   const completed = matches.filter(m => ['completed', 'finished'].includes(String(m.status || '').toLowerCase()));
   const live = matches.filter(m =>
     ['ongoing', 'playing'].includes(String(m.status || '').toLowerCase()) ||
@@ -213,6 +222,11 @@ export default function PublicTournament({ token }) {
                 </article>
               ))}
             </div>
+            {matches.some(m => m.group_id && isForfeit(m)) && (
+              <p className="pt-forfeit-note">
+                Kontumované zápasy sa započítavajú do tabuľky podľa potvrdeného víťaza. Skóre legov zobrazuje iba skutočne uložený výsledok.
+              </p>
+            )}
           </section>
         )}
 
@@ -237,11 +251,13 @@ export default function PublicTournament({ token }) {
                           <b>{m.score2 ?? 0}</b>
                         </div>
                         <small>
-                          {['completed', 'finished'].includes(String(m.status).toLowerCase())
-                            ? 'Ukončené'
-                            : m.status === 'ongoing'
-                              ? 'Prebieha'
-                              : `Terč ${m.board_number || '–'}`}
+                          {isForfeit(m)
+                            ? `KONTUMÁCIA · Víťaz: ${winnerName(m)}${m.forfeit_reason ? ` · Dôvod: ${m.forfeit_reason}` : ''}`
+                            : ['completed', 'finished'].includes(String(m.status).toLowerCase())
+                              ? 'Ukončené'
+                              : m.status === 'ongoing'
+                                ? 'Prebieha'
+                                : `Terč ${m.board_number || '–'}`}
                         </small>
                       </article>
                     ))}
@@ -269,14 +285,16 @@ export default function PublicTournament({ token }) {
                     <b>{m.player2_name || playerNames[m.player2_id] || 'Čaká na hráča'}</b>
                   </div>
                   <strong>{m.score1 ?? '–'} : {m.score2 ?? '–'}</strong>
-                  <span className="pt-status">
-                    {['completed', 'finished'].includes(String(m.status).toLowerCase())
-                      ? 'Koniec'
-                      : m.live_status === 'playing'
-                        ? 'LIVE'
-                        : m.status === 'ongoing'
-                          ? 'Prebieha'
-                          : 'Naplánované'}
+                  <span className="pt-status" title={isForfeit(m) && m.forfeit_reason ? `Dôvod: ${m.forfeit_reason}` : undefined}>
+                    {isForfeit(m)
+                      ? `KONTUMÁCIA · Víťaz: ${winnerName(m)}`
+                      : ['completed', 'finished'].includes(String(m.status).toLowerCase())
+                        ? 'Koniec'
+                        : m.live_status === 'playing'
+                          ? 'LIVE'
+                          : m.status === 'ongoing'
+                            ? 'Prebieha'
+                            : 'Naplánované'}
                   </span>
                 </div>
               ))}
@@ -334,6 +352,8 @@ export default function PublicTournament({ token }) {
         .pt-bracket-match div{display:flex;justify-content:space-between;gap:8px;padding:6px 0;font-size:12px;border-bottom:1px solid #29384d}
         .pt-bracket-match .winner{color:#86efac;font-weight:800}
         .pt-bracket-match small{display:block;color:#94a3b8;padding-top:8px}
+        .pt-forfeit-note{margin:12px 2px 0;color:#fbbf24;font-size:11px;line-height:1.6}
+        .pt-status{line-height:1.5}
         .pt-schedule{padding:0 16px}
         .pt-schedule-row{display:grid;grid-template-columns:80px minmax(0,1fr) 65px 90px;gap:12px;align-items:center;padding:13px 0;border-bottom:1px solid #29384d;font-size:12px}
         .pt-schedule-row:last-child{border:0}
