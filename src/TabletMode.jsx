@@ -664,7 +664,7 @@ export default function TabletMode({ club, tournaments = [], players = [] }) {
 const STARTS = { '301': 301, '501': 501, '701': 701 };
 const CRICKET_TARGETS = [20, 19, 18, 17, 16, 15, 25];
 
-export default function GuestFreePlay({ onClose }) {
+function GuestFreePlay({ onClose }) {
   const [setup, setSetup] = useState(true);
   const [mode, setMode] = useState('501');
   const [outRule, setOutRule] = useState('double_out');
