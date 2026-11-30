@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase, supabaseConfigured } from './supabase';
 import LiveScore from './LiveScore';
 import PublicMatch from './PublicMatch';
+import PublicTournament from './PublicTournament';
 import TabletMode from './TabletMode';
 import Statistics from './Statistics';
 import Members from './Members';
@@ -90,6 +91,7 @@ const STATUS = [
 function App() {
   const params = new URLSearchParams(window.location.search);
   const watchToken = params.get('watch');
+  const liveTournamentToken = params.get('live');
   const inviteToken = params.get('invite');
   const tabletMode = params.get('tablet') === '1';
   const invitationProcessed = useRef(false);
@@ -137,6 +139,8 @@ function App() {
   const [matchStarted, setMatchStarted] = useState(false);
   const [liveMatchId, setLiveMatchId] = useState(null);
   const [publicMatchUrl, setPublicMatchUrl] = useState('');
+  const [publicTournamentLinks, setPublicTournamentLinks] = useState({});
+  const [publicTournamentLinkBusy, setPublicTournamentLinkBusy] = useState(null);
   const [publicLinkError, setPublicLinkError] = useState('');
   const [publicLinkLoading, setPublicLinkLoading] = useState(false);
   const [startingMatch, setStartingMatch] = useState(false);
@@ -1442,6 +1446,36 @@ function App() {
     }
   }
 
+  async function createTournamentPublicLink(tournament) {
+    if (!tournament?.id) return;
+    setPublicTournamentLinkBusy(tournament.id);
+    setMessage('');
+    try {
+      const { data, error } = await supabase.rpc('sp_create_tournament_public_link', {
+        p_tournament_id: tournament.id,
+        p_expires_at: null,
+      });
+      if (error) throw error;
+      const token = Array.isArray(data) ? data[0] : data;
+      if (!token || typeof token !== 'string') throw new Error('Databáza nevrátila platný verejný token.');
+      const url = new URL(window.location.href);
+      url.search = '';
+      url.searchParams.set('live', token);
+      const publicUrl = url.toString();
+      setPublicTournamentLinks(current => ({ ...current, [tournament.id]: publicUrl }));
+      try {
+        await navigator.clipboard.writeText(publicUrl);
+        setMessage('Verejný odkaz na celý turnaj bol vytvorený a skopírovaný. Môžeš ho poslať divákom.');
+      } catch {
+        setMessage('Verejný odkaz na celý turnaj bol vytvorený: ' + publicUrl);
+      }
+    } catch (error) {
+      setMessage('Verejný odkaz na turnaj sa nepodarilo vytvoriť: ' + (error?.message || 'Neznáma chyba'));
+    } finally {
+      setPublicTournamentLinkBusy(null);
+    }
+  }
+
   async function createPublicLink(matchId) {
     if (!matchId) {
       setPublicLinkError('Chýba ID živého zápasu.');
@@ -1642,6 +1676,8 @@ function App() {
       </div>
     );
   }
+
+  if (liveTournamentToken) return <PublicTournament token={liveTournamentToken} />;
 
   if (watchToken) return <PublicMatch token={watchToken} />;
 
@@ -2375,6 +2411,11 @@ function App() {
                             <button type="button" className="sp-outline" onClick={() => handleManageTournament(t)}>
                               <Settings size={15} /> Spravovať
                             </button>
+                            <button type="button" className="sp-outline" disabled={publicTournamentLinkBusy === t.id} onClick={() => createTournamentPublicLink(t)}>
+                              <ExternalLink size={15} /> {publicTournamentLinkBusy === t.id ? 'Vytváram odkaz…' : publicTournamentLinks[t.id] ? 'Obnoviť verejný odkaz' : 'Odkaz pre divákov'}
+                            </button>
+                            {publicTournamentLinks[t.id] && <input aria-label="Verejný odkaz na turnaj" readOnly value={publicTournamentLinks[t.id]} onFocus={e => e.target.select()} style={{ width: '100%', minWidth: 0 }} />}
+
                             <button className="sp-outline" onClick={() => openEditTournament(t)}>
                               <Pencil size={15} /> Upraviť
                             </button>
