@@ -91,6 +91,7 @@ function App() {
   const [tournamentMatches, setTournamentMatches] = useState([]);
   const [groupCount, setGroupCount] = useState(1);
   const [qualifiersPerGroup, setQualifiersPerGroup] = useState('4');
+  const [competitionRules, setCompetitionRules] = useState({ game_rule: 'double_out', legs_per_match: 3, sets_per_match: 1 });
   const [structureLoading, setStructureLoading] = useState(false);
   const [structureBusy, setStructureBusy] = useState(false);
 
@@ -711,7 +712,38 @@ function App() {
     setTournamentGroups(groups || []);
     setGroupCount(Math.max(1, (groups || []).length || Number(tournament.settings?.group_count) || 1));
     setQualifiersPerGroup(String(tournament.settings?.qualifiers_per_group ?? ''));
+    setCompetitionRules({
+      game_rule: tournament.settings?.game_rule || 'double_out',
+      legs_per_match: Number(tournament.settings?.legs_per_match ?? 3),
+      sets_per_match: Number(tournament.settings?.sets_per_match ?? 1),
+    });
     setStructureLoading(false);
+  }
+
+  async function saveTournamentCompetitionRules(tournament) {
+    if (!canManageTournaments || !tournament) return;
+    const settings = {
+      ...(tournament.settings || {}),
+      game_rule: competitionRules.game_rule,
+      legs_per_match: Math.max(1, Number(competitionRules.legs_per_match) || 1),
+      sets_per_match: Math.max(1, Number(competitionRules.sets_per_match) || 1),
+    };
+    setStructureBusy(true);
+    const { data, error } = await supabase
+      .from('tournaments')
+      .update({ settings })
+      .eq('id', tournament.id)
+      .select('id, settings')
+      .single();
+    if (error) {
+      setMessage('Herné pravidlá sa nepodarilo uložiť: ' + error.message);
+    } else if (!data?.id) {
+      setMessage('Databáza nepotvrdila uloženie herných pravidiel.');
+    } else {
+      setTournaments(current => current.map(item => item.id === tournament.id ? { ...item, settings: data.settings } : item));
+      setMessage('Herné pravidlá, počet legov a setov boli uložené.');
+    }
+    setStructureBusy(false);
   }
 
   async function closeRegistrationAndPrepareFormat(tournament) {
@@ -1849,6 +1881,22 @@ function App() {
                           </select>
                         </label>
                       </div>
+                      <div className="sp-structure-controls">
+                        <label>Herné pravidlá
+                          <select value={competitionRules.game_rule} onChange={e => setCompetitionRules(current => ({ ...current, game_rule: e.target.value }))}>
+                            <option value="double_out">Double Out</option>
+                            <option value="single_out">Single Out</option>
+                            <option value="master_out">Master Out</option>
+                          </select>
+                        </label>
+                        <label>Legov na zápas
+                          <input type="number" min="1" max="99" value={competitionRules.legs_per_match} onChange={e => setCompetitionRules(current => ({ ...current, legs_per_match: e.target.value }))} />
+                        </label>
+                        <label>Setov na zápas
+                          <input type="number" min="1" max="99" value={competitionRules.sets_per_match} onChange={e => setCompetitionRules(current => ({ ...current, sets_per_match: e.target.value }))} />
+                        </label>
+                        <button className="sp-primary" disabled={structureBusy || structureLoading} onClick={() => saveTournamentCompetitionRules(managedTournament)}>Uložiť herné pravidlá</button>
+                      </div>
                       {managedTournament.format !== 'single_elimination' && (
                       <div className="sp-structure-controls">
                         <label>Počet skupín (1 = každý s každým)
@@ -2309,22 +2357,6 @@ function App() {
                 </p>
               </div>
 
-              <label>
-                Herné pravidlá
-                <select value={tournamentForm.settings?.game_rule || 'double_out'} onChange={e => setTournamentForm({ ...tournamentForm, settings: { ...emptyTournament.settings, ...(tournamentForm.settings || {}), game_rule: e.target.value } })}>
-                  <option value="double_out">Double Out</option>
-                  <option value="single_out">Single Out</option>
-                  <option value="master_out">Master Out</option>
-                </select>
-              </label>
-              <label>
-                Legov na zápas
-                <input type="number" min="1" max="99" value={tournamentForm.settings?.legs_per_match ?? 3} onChange={e => setTournamentForm({ ...tournamentForm, settings: { ...emptyTournament.settings, ...(tournamentForm.settings || {}), legs_per_match: Number(e.target.value) } })} />
-              </label>
-              <label>
-                Setov na zápas
-                <input type="number" min="1" max="99" value={tournamentForm.settings?.sets_per_match ?? 1} onChange={e => setTournamentForm({ ...tournamentForm, settings: { ...emptyTournament.settings, ...(tournamentForm.settings || {}), sets_per_match: Number(e.target.value) } })} />
-              </label>
               <label>
                 Stav
                 <select value={tournamentForm.status} onChange={e => setTournamentForm({ ...tournamentForm, status: e.target.value })}>
