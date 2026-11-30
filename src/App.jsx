@@ -1,87 +1,1657 @@
-CREATE OR REPLACE FUNCTION public.sp_assign_tournament_registration_groups(
-    p_tournament_id uuid,
-    p_assignments jsonb
-)
-RETURNS integer
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public, auth
-AS $function$
-DECLARE
-    v_club_id uuid;
-    v_updated integer := 0;
-    v_requested integer := 0;
-BEGIN
-    IF auth.uid() IS NULL THEN
-        RAISE EXCEPTION 'Na túto operáciu musíš byť prihlásený.';
-    END IF;
 
-    IF p_assignments IS NULL OR jsonb_typeof(p_assignments) <> 'array' THEN
-        RAISE EXCEPTION 'Zoznam priradení hráčov nemá správny formát.';
-    END IF;
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { supabase, supabaseConfigured } from './supabase';
+import LiveScore from './LiveScore';
+import PublicMatch from './PublicMatch';
+import TabletMode from './TabletMode';
+import Statistics from './Statistics';
+import Members from './Members';
+import Calendar from './Calendar';
+import Training from './Training';
+import {
+  LayoutDashboard, Users, Trophy, Target, BarChart3, Settings,
+  LogOut, Plus, Search, CalendarDays, MapPin, Pencil,
+  X, Menu, Shield, UserRound, CheckCircle2, Copy, ExternalLink,
+  UserPlus, UserMinus, Clock, Check
+} from 'lucide-react';
 
-    SELECT t.club_id
-      INTO v_club_id
-      FROM public.tournaments t
-     WHERE t.id = p_tournament_id;
 
-    IF v_club_id IS NULL THEN
-        RAISE EXCEPTION 'Turnaj sa nenašiel.';
-    END IF;
+// Pomocné nastavenia turnaja sú priamo v App.jsx, aby aplikácia
+// nebola závislá od chýbajúcich samostatných súborov.
+const emptyTournament = {
+  name: '',
+  game_type: '501',
+  format: 'groups_playoff',
+  status: 'planned',
+  event_date: '',
+  start_time: '',
+  registration_opens_at: '',
+  registration_closes_at: '',
+  max_players: 32,
+  entry_fee: 0,
+  location: '',
+  board_count: 8,
+  settings: {
+    participant_type: 'individual',
+    group_count: 1,
+    qualifiers_per_group: 4,
+    draw_method: 'random',
+    matches_per_pair: 1,
+    playoff_enabled: true,
+    game_rule: 'double_out',
+    legs_per_match: 3,
+    sets_per_match: 1,
+    setup_locked: true,
+    registration_closed: false,
+    competition_format_selected: false,
+  },
+};
 
-    IF NOT public.is_club_tournament_manager(v_club_id) THEN
-        RAISE EXCEPTION 'Nemáš oprávnenie spravovať tento turnaj.';
-    END IF;
+function toDateTimeLocal(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+  return local.toISOString().slice(0, 16);
+}
 
-    SELECT count(*)::integer
-      INTO v_requested
-      FROM jsonb_to_recordset(p_assignments)
-           AS a(registration_id uuid, group_id uuid);
+function shuffled(items) {
+  const result = [...items];
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+  return result;
+}
 
-    IF EXISTS (
-        SELECT 1
-          FROM jsonb_to_recordset(p_assignments)
-               AS a(registration_id uuid, group_id uuid)
-          LEFT JOIN public.tournament_registrations r
-            ON r.id = a.registration_id
-           AND r.tournament_id = p_tournament_id
-         WHERE r.id IS NULL
-    ) THEN
-        RAISE EXCEPTION 'Niektorá prihláška nepatrí do tohto turnaja.';
-    END IF;
+const NAV = [
+  ['Prehľad', LayoutDashboard],
+  ['Hráči', Users],
+  ['Turnaje', Trophy],
+  ['Zápasy', Target],
+  ['Tréningy', Target],
+  ['Kalendár', CalendarDays],
+  ['Štatistiky', BarChart3],
+  ['Členovia klubu', Shield],
+  ['Nastavenia', Settings],
+];
 
-    IF EXISTS (
-        SELECT 1
-          FROM jsonb_to_recordset(p_assignments)
-               AS a(registration_id uuid, group_id uuid)
-          JOIN public.tournament_groups g
-            ON g.id = a.group_id
-         WHERE a.group_id IS NOT NULL
-           AND (g.tournament_id <> p_tournament_id OR g.club_id <> v_club_id)
-    ) THEN
-        RAISE EXCEPTION 'Niektorá skupina nepatrí do tohto turnaja.';
-    END IF;
+const STATUS = [
+  { id: 'all', label: 'Všetky', color: 'gold', icon: Trophy },
+  { id: 'planned', label: 'Pripravované', color: 'blue', icon: CalendarDays },
+  { id: 'ongoing', label: 'Prebiehajúce', color: 'green', icon: Target },
+  { id: 'completed', label: 'Ukončené', color: 'silver', icon: CheckCircle2 },
+  { id: 'cancelled', label: 'Zrušené', color: 'red', icon: X },
+  { id: 'archived', label: 'Archív', color: 'silver', icon: Clock },
+  { id: 'removed', label: 'Odstránené', color: 'red', icon: X },
+];
 
-    UPDATE public.tournament_registrations r
-       SET group_id = a.group_id,
-           updated_at = now()
-      FROM jsonb_to_recordset(p_assignments)
-           AS a(registration_id uuid, group_id uuid)
-     WHERE r.id = a.registration_id
-       AND r.tournament_id = p_tournament_id;
 
-    GET DIAGNOSTICS v_updated = ROW_COUNT;
+function App() {
+  const params = new URLSearchParams(window.location.search);
+  const watchToken = params.get('watch');
+  const inviteToken = params.get('invite');
+  const tabletMode = params.get('tablet') === '1';
+  const invitationProcessed = useRef(false);
 
-    IF v_updated <> v_requested THEN
-        RAISE EXCEPTION 'Počet aktualizovaných prihlášok nesúhlasí s požadovaným počtom (% z %).', v_updated, v_requested;
-    END IF;
+  const [session, setSession] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [authMode, setAuthMode] = useState('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
 
-    RETURN v_updated;
-END;
-$function$;
+  const [page, setPage] = useState('Prehľad');
+  const [club, setClub] = useState(null);
+  const [role, setRole] = useState('viewer');
+  const [players, setPlayers] = useState([]);
+  const [tournaments, setTournaments] = useState([]);
+  const [registrations, setRegistrations] = useState([]);
+  const [search, setSearch] = useState('');
+  const [playerName, setPlayerName] = useState('');
+  const [playerNickname, setPlayerNickname] = useState('');
+  const [playerEmail, setPlayerEmail] = useState('');
+  const [tournamentFilter, setTournamentFilter] = useState('all');
+  const [showTournamentForm, setShowTournamentForm] = useState(false);
+  const [editingTournament, setEditingTournament] = useState(null);
+  const [tournamentForm, setTournamentForm] = useState(emptyTournament);
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [mobileMenu, setMobileMenu] = useState(false);
+  const [registrationBusy, setRegistrationBusy] = useState(null);
+  const [linkingPlayer, setLinkingPlayer] = useState(null);
+  const [standalonePlayer, setStandalonePlayer] = useState(null);
+  const [standaloneMatches, setStandaloneMatches] = useState([]);
+  const [standaloneBusy, setStandaloneBusy] = useState(false);
 
-REVOKE ALL ON FUNCTION public.sp_assign_tournament_registration_groups(uuid, jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.sp_assign_tournament_registration_groups(uuid, jsonb) TO authenticated;
+  const [matchPlayer1, setMatchPlayer1] = useState('');
+  const [matchPlayer2, setMatchPlayer2] = useState('');
+  const [matchStarted, setMatchStarted] = useState(false);
+  const [liveMatchId, setLiveMatchId] = useState(null);
+  const [publicMatchUrl, setPublicMatchUrl] = useState('');
+  const [publicLinkError, setPublicLinkError] = useState('');
+  const [publicLinkLoading, setPublicLinkLoading] = useState(false);
+  const [startingMatch, setStartingMatch] = useState(false);
+
+  // Správa skupín a playoff turnaja
+  const [managingTournamentId, setManagingTournamentId] = useState(null);
+  const [tournamentGroups, setTournamentGroups] = useState([]);
+  const [tournamentMatches, setTournamentMatches] = useState([]);
+  const [groupCount, setGroupCount] = useState(1);
+  const [qualifiersPerGroup, setQualifiersPerGroup] = useState('4');
+  const [competitionRules, setCompetitionRules] = useState({ game_rule: 'double_out', legs_per_match: 3, sets_per_match: 1 });
+  const [structureLoading, setStructureLoading] = useState(false);
+  const [structureBusy, setStructureBusy] = useState(false);
+
+  const canManagePlayers = role === 'admin' || role === 'owner';
+  const canManageTournaments = role === 'admin' || role === 'owner';
+
+  useEffect(() => {
+    if (!supabase) {
+      setLoading(false);
+      return;
+    }
+
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (error) setAuthError(error.message);
+      setSession(data?.session || null);
+      setLoading(false);
+    });
+
+    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+    });
+
+    return () => data.subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (!session?.user) {
+      setClub(null);
+      setPlayers([]);
+      setTournaments([]);
+      setRegistrations([]);
+      setRole('viewer');
+      setStandalonePlayer(null);
+      setStandaloneMatches([]);
+      return;
+    }
+
+    if (inviteToken && !invitationProcessed.current) {
+      acceptInvitation();
+    } else {
+      loadClub();
+    }
+  }, [session]);
+
+  function removeInviteFromUrl() {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('invite');
+    window.history.replaceState({}, '', url.toString());
+  }
+
+  async function acceptInvitation() {
+    if (!inviteToken || !session?.user || invitationProcessed.current) return;
+
+    invitationProcessed.current = true;
+    setLoading(true);
+    setMessage('');
+
+    const { error } = await supabase.rpc('accept_club_invitation', {
+      p_token: inviteToken,
+    });
+
+    removeInviteFromUrl();
+
+    if (error) {
+      setMessage('Pozvánku sa nepodarilo prijať: ' + error.message);
+      setLoading(false);
+      await loadClub();
+      return;
+    }
+
+    setMessage('Pozvánka bola úspešne prijatá. Vitaj v klube!');
+    await loadClub();
+  }
+
+  async function loadClub() {
+    if (!session?.user?.id) return;
+
+    setLoading(true);
+
+    const { data, error } = await supabase
+      .from('club_members')
+      .select('club_id, role, clubs(id, name)')
+      .eq('user_id', session.user.id)
+      .limit(1)
+      .maybeSingle();
+
+    if (error) {
+      setMessage('Nepodarilo sa načítať členstvo: ' + error.message);
+      setLoading(false);
+      return;
+    }
+
+    if (!data) {
+      setClub(null);
+      setPlayers([]);
+      setTournaments([]);
+      setRegistrations([]);
+      setRole('player');
+      setMessage('');
+      await loadStandaloneData();
+      setLoading(false);
+      return;
+    }
+
+    setClub({
+      id: data.club_id,
+      name: data.clubs?.name || 'Klub',
+    });
+    setRole((data.role || 'viewer').toLowerCase());
+
+    await Promise.all([
+      loadPlayers(data.club_id),
+      loadTournaments(data.club_id),
+    ]);
+
+    await loadRegistrations(data.club_id);
+    setLoading(false);
+  }
+
+  // Samostatný hráč má vlastný profil a prístup iba k verejným turnajom a svojim zápasom.
+  async function loadStandaloneData() {
+    const userId = session?.user?.id;
+    if (!userId) return;
+
+    const { data: profile, error: profileError } = await supabase
+      .from('players')
+      .select('id, club_id, name, nickname, active, user_id')
+      .or(`user_id.eq.${userId},auth_user_id.eq.${userId}`)
+      .is('club_id', null)
+      .limit(1)
+      .maybeSingle();
+
+    if (profileError) {
+      setMessage('Profil hráča sa nepodarilo načítať: ' + profileError.message);
+    }
+    setStandalonePlayer(profile || null);
+    setPlayers(profile ? [profile] : []);
+
+    const { data: publicTournaments, error: tournamentError } = await supabase
+      .from('tournaments')
+      .select('*')
+      .neq('status', 'cancelled')
+      .order('event_date', { ascending: true });
+
+    if (tournamentError) {
+      setMessage('Verejné turnaje sa nepodarilo načítať: ' + tournamentError.message);
+      setTournaments([]);
+    } else {
+      setTournaments(publicTournaments || []);
+    }
+
+    if (profile?.id) {
+      const { data: myRegs, error: regError } = await supabase
+        .from('tournament_registrations')
+        .select('id, tournament_id, player_id, group_id, status, registered_at, players(id, name, nickname, user_id)')
+        .eq('player_id', profile.id)
+        .in('status', ['registered', 'confirmed', 'waitlist']);
+      if (regError) setMessage('Tvoje turnajové prihlášky sa nepodarilo načítať: ' + regError.message);
+      setRegistrations(myRegs || []);
+
+      const { data: matches, error: matchError } = await supabase
+        .from('matches')
+        .select('id, tournament_id, player1_id, player2_id, score1, score2, winner_id, status, round_number, match_number, tournaments(name, event_date)')
+        .or(`player1_id.eq.${profile.id},player2_id.eq.${profile.id}`)
+        .order('round_number', { ascending: false });
+      if (matchError) setMessage('Históriu zápasov sa nepodarilo načítať: ' + matchError.message);
+      setStandaloneMatches(matches || []);
+    } else {
+      setRegistrations([]);
+      setStandaloneMatches([]);
+    }
+  }
+
+  async function createStandaloneProfile(event) {
+    event.preventDefault();
+    if (!session?.user?.id || !playerName.trim()) return;
+    setStandaloneBusy(true);
+    const { data, error } = await supabase.from('players').insert({
+      club_id: null,
+      name: playerName.trim(),
+      nickname: playerNickname.trim() || null,
+      active: true,
+      user_id: session.user.id,
+    }).select('id, club_id, name, nickname, active, user_id').single();
+    if (error) {
+      setMessage('Profil sa nepodarilo vytvoriť: ' + error.message);
+    } else {
+      setStandalonePlayer(data);
+      setPlayers([data]);
+      setMessage('Hráčsky profil bol vytvorený. Môžeš sa prihlasovať na otvorené turnaje.');
+      await loadStandaloneData();
+    }
+    setStandaloneBusy(false);
+  }
+
+  async function registerStandaloneForTournament(tournament) {
+    if (!standalonePlayer?.id) {
+      setMessage('Najskôr si vytvor hráčsky profil.');
+      return;
+    }
+    setRegistrationBusy(tournament.id);
+    const already = registrations.find(r => r.tournament_id === tournament.id && ['registered', 'confirmed', 'waitlist'].includes(r.status));
+    if (already) {
+      setMessage('Na tento turnaj už máš aktívnu prihlášku.');
+      setRegistrationBusy(null);
+      return;
+    }
+    const { count, error: countError } = await supabase
+      .from('tournament_registrations')
+      .select('id', { count: 'exact', head: true })
+      .eq('tournament_id', tournament.id)
+      .in('status', ['registered', 'confirmed']);
+    if (countError) {
+      setMessage('Kapacitu turnaja sa nepodarilo overiť: ' + countError.message);
+      setRegistrationBusy(null);
+      return;
+    }
+    const full = tournament.max_players != null && (count || 0) >= Number(tournament.max_players);
+    const { error } = await supabase.from('tournament_registrations').insert({
+      tournament_id: tournament.id,
+      player_id: standalonePlayer.id,
+      status: full ? 'waitlist' : 'confirmed',
+    });
+    if (error) setMessage('Prihlásenie sa nepodarilo: ' + error.message);
+    else {
+      setMessage(full ? 'Turnaj je plný. Zaradili sme ťa na čakaciu listinu.' : 'Na turnaj si úspešne prihlásený.');
+      await loadStandaloneData();
+    }
+    setRegistrationBusy(null);
+  }
+
+  async function cancelStandaloneRegistration(tournament) {
+    const registration = registrations.find(r => r.tournament_id === tournament.id && ['registered', 'confirmed', 'waitlist'].includes(r.status));
+    if (!registration) return;
+    if (!window.confirm(`Naozaj sa chceš odhlásiť z turnaja ${tournament.name}?`)) return;
+    setRegistrationBusy(tournament.id);
+    const { error } = await supabase.from('tournament_registrations')
+      .update({ status: 'cancelled', updated_at: new Date().toISOString() })
+      .eq('id', registration.id);
+    if (error) setMessage('Odhlásenie sa nepodarilo: ' + error.message);
+    else { setMessage('Z turnaja si bol odhlásený.'); await loadStandaloneData(); }
+    setRegistrationBusy(null);
+  }
+
+  async function loadPlayers(clubId = club?.id) {
+    if (!clubId) return;
+
+    const { data, error } = await supabase
+      .from('players')
+      .select('id, club_id, name, nickname, active, user_id')
+      .eq('club_id', clubId)
+      .order('name');
+
+    if (error) {
+      setMessage('Chyba pri načítaní hráčov: ' + error.message);
+    } else {
+      setPlayers(data || []);
+    }
+  }
+
+  async function loadTournaments(clubId = club?.id) {
+    if (!clubId) return;
+
+    const { data, error } = await supabase
+      .from('tournaments')
+      .select('*')
+      .eq('club_id', clubId)
+      .order('event_date', { ascending: true });
+
+    if (error) {
+      setMessage('Chyba pri načítaní turnajov: ' + error.message);
+    } else {
+      setTournaments(data || []);
+    }
+  }
+
+  async function loadRegistrations(clubId = club?.id) {
+    if (!clubId) return;
+
+    const { data: tournamentRows, error: tournamentError } = await supabase
+      .from('tournaments')
+      .select('id')
+      .eq('club_id', clubId);
+
+    if (tournamentError) {
+      setMessage('Nepodarilo sa načítať turnaje pre registrácie: ' + tournamentError.message);
+      return;
+    }
+
+    const ids = (tournamentRows || []).map(t => t.id);
+
+    if (!ids.length) {
+      setRegistrations([]);
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from('tournament_registrations')
+      .select('id, tournament_id, player_id, group_id, status, registered_at, players(id, name, nickname, user_id)')
+      .in('tournament_id', ids)
+      .order('registered_at', { ascending: true });
+
+    if (error) {
+      setMessage('Nepodarilo sa načítať prihlášky: ' + error.message);
+      return;
+    }
+
+    // Mená načítame aj samostatne podľa player_id. Vnorený Supabase vzťah
+    // players(...) môže byť pri niektorých schémach/RLS vrátený ako null.
+    const playerIds = [...new Set((data || []).map(row => row.player_id).filter(Boolean))];
+    let playersById = {};
+    if (playerIds.length) {
+      const { data: playerRows, error: playerRowsError } = await supabase
+        .from('players')
+        .select('id, name, nickname')
+        .in('id', playerIds);
+      if (!playerRowsError) {
+        playersById = Object.fromEntries((playerRows || []).map(player => [String(player.id), player]));
+      }
+    }
+
+    const enrichedRegistrations = (data || []).map(row => {
+      const joinedPlayer = Array.isArray(row.players) ? row.players[0] : row.players;
+      const directPlayer = playersById[String(row.player_id)];
+      return {
+        ...row,
+        players: joinedPlayer?.name
+          ? joinedPlayer
+          : (directPlayer || joinedPlayer || null),
+      };
+    });
+    setRegistrations(enrichedRegistrations);
+  }
+
+  async function refreshTournamentData() {
+    await Promise.all([
+      loadTournaments(),
+      loadRegistrations(),
+      loadPlayers(),
+    ]);
+  }
+
+  async function setTournamentListState(tournament, nextState) {
+    if (!canManageTournaments || !tournament) return;
+    const labels = {
+      archived: 'archivovať',
+      active: 'obnoviť do aktuálnych turnajov',
+      removed: 'odstrániť zo zoznamu',
+    };
+    const hasPlayedMatches = (await supabase.from('matches')
+      .select('id', { count: 'exact', head: true })
+      .eq('tournament_id', tournament.id)
+      .in('status', ['completed', 'finished'])).count || 0;
+
+    if (nextState === 'removed' && hasPlayedMatches > 0) {
+      setMessage('Turnaj má odohrané zápasy. Trvalé vymazanie je zablokované; môžeš ho archivovať. Výsledky a štatistiky zostanú zachované.');
+      return;
+    }
+    const verb = labels[nextState] || 'upraviť';
+    if (!window.confirm(`Naozaj chceš ${verb} turnaj „${tournament.name}“? Zápasy, výsledky a štatistiky hráčov sa nebudú mazať.`)) return;
+
+    const nextSettings = { ...(tournament.settings || {}), list_state: nextState };
+    const { data, error } = await supabase.from('tournaments')
+      .update({ settings: nextSettings })
+      .eq('id', tournament.id)
+      .select('id, settings')
+      .single();
+    if (error) {
+      setMessage('Zmenu turnaja sa nepodarilo uložiť: ' + error.message);
+      return;
+    }
+    setTournaments(current => current.map(item => item.id === tournament.id
+      ? { ...item, settings: data.settings } : item));
+    if (managingTournamentId === tournament.id && nextState !== 'active') {
+      setManagingTournamentId(null);
+      setTournamentGroups([]);
+      setTournamentMatches([]);
+    }
+    setMessage(nextState === 'archived'
+      ? 'Turnaj bol archivovaný. História a štatistiky zostali zachované.'
+      : nextState === 'removed'
+        ? 'Turnaj bol skrytý zo zoznamu. Dáta zápasov a štatistiky zostali zachované.'
+        : 'Turnaj bol obnovený medzi aktuálne turnaje.');
+  }
+
+  async function handleAuth(event) {
+    event.preventDefault();
+    setAuthBusy(true);
+    setAuthError('');
+
+    const result = authMode === 'login'
+      ? await supabase.auth.signInWithPassword({ email, password })
+      : await supabase.auth.signUp({ email, password });
+
+    if (result.error) {
+      setAuthError(result.error.message);
+    } else if (authMode === 'register' && !result.data.session) {
+      setAuthError('Registrácia prebehla. Potvrď e-mail a potom sa prihlás. Pozvánkový odkaz zostane platný.');
+    }
+
+    setAuthBusy(false);
+  }
+
+  async function logout() {
+    await supabase.auth.signOut();
+    setPage('Prehľad');
+    setMatchStarted(false);
+    setLiveMatchId(null);
+    setPublicMatchUrl('');
+    setPublicLinkError('');
+    setPublicLinkLoading(false);
+  }
+
+  async function addPlayer(event) {
+    event.preventDefault();
+    if (!canManagePlayers || !playerName.trim() || !club) return;
+
+    const { data, error } = await supabase
+      .from('players')
+      .insert({
+        club_id: club.id,
+        name: playerName.trim(),
+        nickname: playerNickname.trim() || null,
+        active: true,
+      })
+      .select('id')
+      .single();
+
+    if (error) {
+      setMessage('Hráča sa nepodarilo pridať: ' + error.message);
+      return;
+    }
+
+    let linkMessage = '';
+
+    if (playerEmail.trim()) {
+      const { error: linkError } = await supabase.rpc('sp_link_player_account', {
+        p_player_id: data.id,
+        p_email: playerEmail.trim(),
+      });
+
+      if (linkError) {
+        linkMessage = ' Hráč bol pridaný, ale účet sa nepodarilo prepojiť: ' + linkError.message;
+      } else {
+        linkMessage = ' Účet hráča bol úspešne prepojený.';
+      }
+    }
+
+    setPlayerName('');
+    setPlayerNickname('');
+    setPlayerEmail('');
+    setMessage('Hráč bol úspešne pridaný.' + linkMessage);
+    await loadPlayers();
+  }
+
+  async function linkPlayerAccount(player) {
+    if (!canManagePlayers) return;
+
+    const playerEmailAddress = window.prompt(
+      `Zadaj prihlasovací e-mail účtu Šípky Pro pre hráča ${player.name}:`
+    );
+
+    if (!playerEmailAddress?.trim()) return;
+
+    setLinkingPlayer(player.id);
+
+    const { error } = await supabase.rpc('sp_link_player_account', {
+      p_player_id: player.id,
+      p_email: playerEmailAddress.trim(),
+    });
+
+    if (error) {
+      setMessage('Účet sa nepodarilo prepojiť: ' + error.message);
+    } else {
+      setMessage(`Účet bol úspešne prepojený s hráčom ${player.name}.`);
+      await loadPlayers();
+    }
+
+    setLinkingPlayer(null);
+  }
+
+  async function togglePlayer(player) {
+    if (!canManagePlayers) return;
+
+    const { error } = await supabase
+      .from('players')
+      .update({ active: !player.active })
+      .eq('id', player.id);
+
+    if (error) {
+      setMessage(error.message);
+    } else {
+      await loadPlayers();
+    }
+  }
+
+  function openNewTournament() {
+    if (!canManageTournaments) return;
+    setEditingTournament(null);
+    setTournamentForm({ ...emptyTournament, settings: { ...emptyTournament.settings } });
+    setGroupCount(1);
+    setQualifiersPerGroup('4');
+    setShowTournamentForm(true);
+  }
+
+  function openEditTournament(item) {
+    if (!canManageTournaments) return;
+
+    setEditingTournament(item.id);
+    setTournamentForm({
+      name: item.name || '',
+      game_type: item.game_type || '501',
+      format: item.format || 'single_elimination',
+      settings: { ...emptyTournament.settings, ...(item.settings || {}) },
+      status: item.status || 'planned',
+      event_date: item.event_date || '',
+      start_time: item.start_time?.slice(0, 5) || '',
+      registration_opens_at: toDateTimeLocal(item.registration_opens_at),
+      registration_closes_at: toDateTimeLocal(item.registration_closes_at),
+      max_players: item.max_players ?? 32,
+      entry_fee: item.entry_fee ?? 0,
+      location: item.location || '',
+      board_count: item.board_count || 8,
+    });
+    setGroupCount(Number(item.settings?.group_count ?? (item.format === 'round_robin' ? 1 : 2)));
+    setQualifiersPerGroup(String(item.settings?.qualifiers_per_group ?? 2));
+    setShowTournamentForm(true);
+  }
+
+  async function saveTournament(event) {
+    event.preventDefault();
+    if (!canManageTournaments || !club || !tournamentForm.name.trim()) return;
+
+    setBusy(true);
+
+    const payload = {
+      ...tournamentForm,
+      format: editingTournament ? tournamentForm.format : 'groups_playoff',
+      settings: {
+        ...emptyTournament.settings,
+        ...(tournamentForm.settings || {}),
+        // Formát sa vyberá až po ukončení prihlasovania.
+        setup_locked: editingTournament ? (tournamentForm.settings?.setup_locked ?? true) : true,
+        registration_closed: editingTournament ? (tournamentForm.settings?.registration_closed ?? false) : false,
+        competition_format_selected: editingTournament ? (tournamentForm.settings?.competition_format_selected ?? false) : false,
+        preliminary_format: tournamentForm.settings?.preliminary_format || tournamentForm.format || 'groups_playoff',
+      },
+      name: tournamentForm.name.trim(),
+      club_id: club.id,
+      max_players: tournamentForm.max_players === ''
+        ? null
+        : Number(tournamentForm.max_players),
+      entry_fee: Number(tournamentForm.entry_fee || 0),
+      board_count: editingTournament ? Number(tournamentForm.board_count || editingTournament.board_count || 1) : undefined,
+      event_date: tournamentForm.event_date || null,
+      start_time: tournamentForm.start_time || null,
+      registration_opens_at: tournamentForm.registration_opens_at
+        ? new Date(tournamentForm.registration_opens_at).toISOString()
+        : null,
+      registration_closes_at: tournamentForm.registration_closes_at
+        ? new Date(tournamentForm.registration_closes_at).toISOString()
+        : null,
+    };
+
+    const result = editingTournament
+      ? await supabase.from('tournaments').update(payload).eq('id', editingTournament)
+      : await supabase.from('tournaments').insert(payload);
+
+    if (result.error) {
+      setMessage('Turnaj sa nepodarilo uložiť: ' + result.error.message);
+    } else {
+      setMessage(editingTournament ? 'Turnaj bol upravený.' : 'Turnaj bol vytvorený.');
+      setShowTournamentForm(false);
+      setEditingTournament(null);
+      setTournamentForm(emptyTournament);
+      await refreshTournamentData();
+    }
+
+    setBusy(false);
+  }
+
+  // Oprava: medzi prihlásených sa započítajú oba platné stavy.
+  function getTournamentRegistrations(tournamentId) {
+    return registrations.filter(
+      r =>
+        r.tournament_id === tournamentId &&
+        ['registered', 'confirmed'].includes(r.status)
+    );
+  }
+
+  function getTournamentPlayerName(playerId, tournamentId) {
+    if (!playerId) return 'Čaká na postup';
+    const registration = getTournamentRegistrations(tournamentId)
+      .find(row => String(row.player_id) === String(playerId));
+    const joinedPlayer = Array.isArray(registration?.players)
+      ? registration.players[0]
+      : registration?.players;
+    const player = players.find(item => String(item.id) === String(playerId));
+    return joinedPlayer?.name?.trim()
+      || joinedPlayer?.nickname?.trim()
+      || player?.name?.trim()
+      || player?.nickname?.trim()
+      || 'Hráč';
+  }
+
+  function getTournamentWaitlist(tournamentId) {
+    return registrations.filter(
+      r => r.tournament_id === tournamentId && r.status === 'waitlist'
+    );
+  }
+
+  // Oprava: hráč uvidí svoju registráciu aj v stave confirmed.
+  function getMyRegistration(tournamentId) {
+    return registrations.find(
+      r =>
+        r.tournament_id === tournamentId &&
+        r.players?.user_id === session?.user?.id &&
+        ['registered', 'confirmed', 'waitlist'].includes(r.status)
+    );
+  }
+
+  async function registerForTournament(tournament) {
+    if (tournament?.settings?.registration_closed) {
+      setMessage('Prihlasovanie na tento turnaj už bolo uzavreté.');
+      return;
+    }
+    if (!session?.user?.id) {
+      setMessage('Na prihlásenie na turnaj sa musíš prihlásiť do Šípky Pro.');
+      return;
+    }
+
+    const linkedPlayer = players.find(
+      p => p.user_id === session.user.id && p.active
+    );
+
+    if (!linkedPlayer) {
+      setMessage('Tvoj účet zatiaľ nie je prepojený s aktívnym hráčskym profilom v tomto klube. Kontaktuj administrátora klubu.');
+      return;
+    }
+
+    setRegistrationBusy(tournament.id);
+
+    const { data, error } = await supabase.rpc('sp_register_for_tournament', {
+      p_tournament_id: tournament.id,
+    });
+
+    if (error) {
+      setMessage('Prihlásenie sa nepodarilo: ' + error.message);
+    } else {
+      const result = Array.isArray(data) ? data[0] : data;
+      setMessage(
+        result?.message ||
+        (result?.status === 'waitlist'
+          ? 'Turnaj je plný. Bol si zaradený na čakaciu listinu.'
+          : 'Na turnaj si úspešne prihlásený.')
+      );
+      await loadRegistrations();
+    }
+
+    setRegistrationBusy(null);
+  }
+
+  async function cancelTournamentRegistration(tournament) {
+    if (!session?.user?.id) return;
+
+    const confirmed = window.confirm(
+      `Naozaj sa chceš odhlásiť z turnaja ${tournament.name}?`
+    );
+
+    if (!confirmed) return;
+
+    setRegistrationBusy(tournament.id);
+
+    const { data, error } = await supabase.rpc('sp_cancel_tournament_registration', {
+      p_tournament_id: tournament.id,
+    });
+
+    if (error) {
+      setMessage('Odhlásenie sa nepodarilo: ' + error.message);
+    } else {
+      const result = Array.isArray(data) ? data[0] : data;
+      setMessage(result?.message || 'Z turnaja si bol odhlásený.');
+      await loadRegistrations();
+    }
+
+    setRegistrationBusy(null);
+  }
+
+  const managedTournament = tournaments.find(t => t.id === managingTournamentId) || null;
+
+  async function openTournamentStructure(tournament) {
+    if (!tournament?.id) return;
+    setManagingTournamentId(tournament.id);
+    setStructureLoading(true);
+    try {
+      const [{ data: groups, error: groupsError }, { data: matches, error: matchesError }] = await Promise.all([
+        supabase.from('tournament_groups').select('*').eq('tournament_id', tournament.id).order('name'),
+        supabase.from('matches').select('*').eq('tournament_id', tournament.id).order('round_number').order('match_number'),
+      ]);
+      if (groupsError) setMessage('Chyba pri načítaní skupín: ' + groupsError.message);
+      if (matchesError) setMessage('Chyba pri načítaní zápasov turnaja: ' + matchesError.message);
+      setTournamentMatches(matches || []);
+      setTournamentGroups(groups || []);
+      setGroupCount(Math.max(1, (groups || []).length || Number(tournament.settings?.group_count) || 1));
+      setQualifiersPerGroup(String(tournament.settings?.qualifiers_per_group ?? ''));
+      setCompetitionRules({
+        game_rule: tournament.settings?.game_rule || 'double_out',
+        legs_per_match: Number(tournament.settings?.legs_per_match ?? 3),
+        sets_per_match: Number(tournament.settings?.sets_per_match ?? 1),
+      });
+    } catch (error) {
+      setMessage('Správu turnaja sa nepodarilo načítať: ' + error.message);
+    } finally {
+      setStructureLoading(false);
+    }
+  }
+
+  async function handleManageTournament(tournament) {
+    // Panel riadenia je nad zoznamom kariet; po kliknutí na karte
+    // používateľa automaticky presunieme k panelu, aby bolo vidieť výsledok.
+    document.getElementById('sp-tournament-management')?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    });
+    await openTournamentStructure(tournament);
+  }
+
+  async function closeRegistrationAndPrepareFormat(tournament) {
+    if (!canManageTournaments || !tournament) return;
+    const entrants = getTournamentRegistrations(tournament.id);
+    if (entrants.length < 2) {
+      setMessage('Na prípravu turnaja sú potrební aspoň 2 prihlásení hráči.');
+      return;
+    }
+    const confirmed = window.confirm(
+      `Uzavrieť prihlasovanie pre turnaj „${tournament.name}“? Evidovaných je ${entrants.length} hráčov. Potom vyberieš herný systém, počet skupín a postupujúcich.`
+    );
+    if (!confirmed) return;
+
+    setStructureBusy(true);
+    try {
+      const nextSettings = {
+        ...(tournament.settings || {}),
+        registration_closed: true,
+        setup_locked: false,
+        group_count: Math.max(1, Math.min(Math.ceil(entrants.length / 4), entrants.length)),
+        qualifiers_per_group: 2,
+        playoff_enabled: true,
+        registered_players_at_setup: entrants.length,
+        competition_format_selected: false,
+      };
+      const { data: updatedTournament, error } = await supabase
+        .from('tournaments')
+        .update({ settings: nextSettings })
+        .eq('id', tournament.id)
+        .select('id, settings')
+        .single();
+      if (error) throw error;
+      if (!updatedTournament?.id) {
+        throw new Error('Databáza nepotvrdila uzavretie prihlasovania. Skontroluj UPDATE RLS pravidlo tabuľky tournaments.');
+      }
+
+      setTournaments(current => current.map(item =>
+        item.id === tournament.id ? { ...item, settings: updatedTournament.settings } : item
+      ));
+      setManagingTournamentId(tournament.id);
+      setGroupCount(Math.max(1, Math.min(Math.ceil(entrants.length / 4), entrants.length)));
+      setQualifiersPerGroup('2');
+      setMessage(`Prihlasovanie je uzavreté. Turnaj má ${entrants.length} prihlásených hráčov. Teraz nastav herný systém.`);
+      await refreshTournamentData();
+      await openTournamentStructure({ ...tournament, settings: nextSettings });
+    } catch (error) {
+      setMessage('Prihlasovanie sa nepodarilo uzavrieť: ' + error.message);
+    } finally {
+      setStructureBusy(false);
+    }
+  }
+
+  async function prepareTournamentForRedraw(tournament) {
+    // Rozlosovanie je dostupné aj pri starších/skúšobných turnajoch.
+    // Odohrané zápasy nikdy nemažeme ani neprepisujeme.
+    const [{ data: existingMatches, error: matchesError }, { data: existingGroups, error: groupsError }] = await Promise.all([
+      supabase.from('matches').select('id, player1_id, player2_id, score1, score2, winner_id, status').eq('tournament_id', tournament.id),
+      supabase.from('tournament_groups').select('id').eq('tournament_id', tournament.id),
+    ]);
+    if (matchesError) throw matchesError;
+    if (groupsError) throw groupsError;
+    const played = (existingMatches || []).filter(match => {
+      const status = String(match.status || '').toLowerCase();
+      const hasTwoPlayers = !!match.player1_id && !!match.player2_id;
+      return hasTwoPlayers && (['completed', 'finished'].includes(status) || match.winner_id || Number(match.score1 || 0) > 0 || Number(match.score2 || 0) > 0);
+    });
+    if (played.length) {
+      throw new Error(`Turnaj obsahuje ${played.length} odohraných zápasov. Rozlosovanie je zablokované, aby sa zachovali výsledky a štatistiky.`);
+    }
+    const hasStructure = (existingMatches || []).length > 0 || (existingGroups || []).length > 0;
+    if (hasStructure) {
+      const confirmed = window.confirm(`Turnaj „${tournament.name}“ už má vytvorené rozlosovanie. Môžem odstrániť iba neodohrané zápasy a prázdne skupiny a vytvoriť nové rozlosovanie? Výsledky odohraných zápasov sa nemažú.`);
+      if (!confirmed) return false;
+      if ((existingMatches || []).length) {
+        const { error } = await supabase.from('matches').delete().eq('tournament_id', tournament.id);
+        if (error) throw error;
+      }
+      if ((existingGroups || []).length) {
+        const { error } = await supabase.from('tournament_groups').delete().eq('tournament_id', tournament.id);
+        if (error) throw error;
+      }
+      const { error: registrationError } = await supabase.from('tournament_registrations')
+        .update({ group_id: null }).eq('tournament_id', tournament.id);
+      if (registrationError) throw registrationError;
+      setTournamentMatches([]);
+      setTournamentGroups([]);
+      await loadRegistrations();
+    } else if (!window.confirm(`Vytvoriť rozlosovanie pre turnaj „${tournament.name}“?`)) {
+      return false;
+    }
+    return true;
+  }
+
+  async function generateDirectKnockout(tournament) {
+    if (!canManageTournaments || !tournament) return;
+    const entrants = getTournamentRegistrations(tournament.id);
+    if (entrants.length < 2) {
+      setMessage('Na vyraďovací pavúk sú potrební aspoň 2 hráči.');
+      return;
+    }
+    setStructureBusy(true);
+    try {
+      const ready = await prepareTournamentForRedraw(tournament);
+      if (!ready) return;
+      const draw = shuffled(entrants);
+      const boardCount = Math.max(1, Number(tournament.board_count) || 1);
+      const rows = [];
+      const bracketSize = 2 ** Math.ceil(Math.log2(draw.length));
+      const firstRoundMatches = Math.floor(bracketSize / 2);
+      const byes = bracketSize - draw.length;
+      let cursor = 0;
+      // Najprv zapíšeme voľné postupy, aby do ďalšieho kola postúpilo presne
+      // toľko hráčov, koľko vyžaduje kompletný pavúk.
+      for (let i = 0; i < byes; i++) {
+        const player = draw[cursor++];
+        rows.push({
+          club_id: tournament.club_id, tournament_id: tournament.id, group_id: null,
+          player1_id: player.player_id, player2_id: null, score1: 0, score2: 0,
+          winner_id: player.player_id, status: 'completed', round_number: 1,
+          match_number: rows.length + 1, schedule_wave: 1,
+          board_number: (rows.length % boardCount) + 1,
+        });
+      }
+      while (cursor < draw.length) {
+        const p1 = draw[cursor++];
+        const p2 = draw[cursor++];
+        if (!p1 || !p2) throw new Error('Nesprávny počet hráčov pri zostavovaní pavúka.');
+        rows.push({
+          club_id: tournament.club_id, tournament_id: tournament.id, group_id: null,
+          player1_id: p1.player_id, player2_id: p2.player_id, score1: 0, score2: 0,
+          winner_id: null, status: 'planned', round_number: 1,
+          match_number: rows.length + 1, schedule_wave: 1,
+          board_number: (rows.length % boardCount) + 1,
+        });
+      }
+      if (!rows.length) throw new Error('Nepodarilo sa zostaviť prvé kolo pavúka.');
+      const { error } = await supabase.from('matches').insert(rows);
+      if (error) throw error;
+      setMessage(`Priamy vyraďovací pavúk bol vytvorený. Hráčov: ${draw.length}, voľných postupov: ${byes}.`);
+      await openTournamentStructure(tournament);
+    } catch (error) {
+      setMessage('Vyraďovací pavúk sa nepodarilo vytvoriť: ' + error.message);
+    } finally {
+      setStructureBusy(false);
+    }
+  }
+
+  async function generateTournamentGroups(tournament) {
+    if (!canManageTournaments || !tournament) return;
+    const entrants = getTournamentRegistrations(tournament.id);
+    if (entrants.length < 2) {
+      setMessage('Na vytvorenie skupín sú potrební aspoň 2 prihlásení hráči.');
+      return;
+    }
+    const count = Math.max(1, Math.min(Number(groupCount) || 1, entrants.length));
+    const drawMethod = tournament.settings?.draw_method || 'random';
+    if (drawMethod === 'manual' || drawMethod === 'ranking') { setMessage('Tento spôsob rozdelenia ešte nie je implementovaný. Zvoľ zatiaľ náhodné rozlosovanie.'); return; }
+    setStructureBusy(true);
+    try {
+      const ready = await prepareTournamentForRedraw(tournament);
+      if (!ready) return;
+      const confirmed = window.confirm(`Rozlosovať ${entrants.length} hráčov do ${count} ${count === 1 ? 'skupiny' : 'skupín'}? Spôsob: náhodne.`);
+      if (!confirmed) return;
+      const createdGroups = [];
+      for (let i = 0; i < count; i++) {
+        const { data, error } = await supabase.from('tournament_groups')
+          .insert({ tournament_id: tournament.id, club_id: tournament.club_id, name: `Skupina ${String.fromCharCode(65 + i)}` })
+          .select('*').single();
+        if (error) throw error;
+        createdGroups.push(data);
+      }
+      const draw = shuffled(entrants);
+      const updates = draw.map((registration, index) => ({
+        id: registration.id,
+        group_id: createdGroups[index % count].id,
+      }));
+      for (const item of updates) {
+        const { error } = await supabase.from('tournament_registrations')
+          .update({ group_id: item.group_id }).eq('id', item.id);
+        if (error) throw error;
+      }
+      setTournamentGroups(createdGroups);
+      setTournamentMatches([]);
+      setMessage(`Rozlosovanie dokončené. ${entrants.length} hráčov bolo rozdelených do ${count} skupín.`);
+      await loadRegistrations();
+    } catch (error) {
+      setMessage('Skupiny sa nepodarilo vytvoriť: ' + error.message);
+      // Nevykonávame automatické mazanie čiastočne vytvorených dát; administrátor ich môže skontrolovať.
+      await openTournamentStructure(tournament);
+    } finally {
+      setStructureBusy(false);
+    }
+  }
+
+  async function generateGroupMatches(tournament) {
+    if (!canManageTournaments || !tournament || !tournamentGroups.length) return;
+    if (tournamentMatches.length) {
+      setMessage('Zápasy už boli vytvorené. Z bezpečnostných dôvodov sa nevytvoria duplicitne.');
+      return;
+    }
+    const groupPlayers = tournamentGroups.map(group => ({
+      group,
+      players: getTournamentRegistrations(tournament.id)
+        .filter(r => r.group_id === group.id)
+        .map(r => r.player_id),
+    }));
+    if (groupPlayers.some(g => g.players.length < 2)) {
+      setMessage('Každá skupina musí mať aspoň dvoch hráčov.');
+      return;
+    }
+    if (!window.confirm('Vytvoriť zápasy každý s každým vo všetkých skupinách?')) return;
+    setStructureBusy(true);
+    try {
+      const boardCount = Math.max(1, Number(tournament.board_count) || 1);
+      const rows = [];
+      let globalMatch = 0;
+      for (const item of groupPlayers) {
+        let roundRobin = [...item.players];
+        if (roundRobin.length % 2) roundRobin.push(null);
+        const n = roundRobin.length;
+        let wave = 1;
+        const repeatCount = Math.max(1, Math.min(2, Number(tournament.settings?.matches_per_pair) || 1));
+        for (let round = 0; round < (n - 1) * repeatCount; round++) {
+          for (let i = 0; i < n / 2; i++) {
+            const a = roundRobin[i];
+            const b = roundRobin[n - 1 - i];
+            if (a && b) {
+              globalMatch++;
+              rows.push({
+                club_id: tournament.club_id,
+                tournament_id: tournament.id,
+                group_id: item.group.id,
+                player1_id: a,
+                player2_id: b,
+                score1: 0,
+                score2: 0,
+                status: 'planned',
+                round_number: round + 1,
+                match_number: globalMatch,
+                schedule_wave: wave,
+                board_number: ((wave - 1) % boardCount) + 1,
+              });
+              wave++;
+            }
+          }
+          roundRobin = [roundRobin[0], roundRobin[n - 1], ...roundRobin.slice(1, n - 1)];
+        }
+      }
+      const { error } = await supabase.from('matches').insert(rows);
+      if (error) throw error;
+      setMessage(`Vytvorených ${rows.length} zápasov skupinovej fázy na ${boardCount} terčoch.`);
+      await openTournamentStructure(tournament);
+    } catch (error) {
+      setMessage('Zápasy skupín sa nepodarilo vytvoriť: ' + error.message);
+    } finally {
+      setStructureBusy(false);
+    }
+  }
+
+  function calculateGroupStandings(tournament, group) {
+    const entrants = getTournamentRegistrations(tournament.id).filter(r => r.group_id === group.id);
+    const rows = entrants.map(r => ({
+      playerId: r.player_id,
+      name: getTournamentPlayerName(r.player_id, tournament.id),
+      played: 0, wins: 0, losses: 0, draws: 0, points: 0, legsFor: 0, legsAgainst: 0,
+    }));
+    const byId = Object.fromEntries(rows.map(row => [row.playerId, row]));
+    tournamentMatches.filter(m => m.group_id === group.id).forEach(match => {
+      const a = byId[match.player1_id];
+      const b = byId[match.player2_id];
+      const matchStatus = String(match.status || '').toLowerCase();
+      // Do tabuľky sa započítajú iba skutočne ukončené zápasy s potvrdeným víťazom.
+      if (!a || !b || !['completed', 'finished'].includes(matchStatus) || !match.winner_id) return;
+      a.played++; b.played++;
+      a.legsFor += Number(match.score1 || 0); a.legsAgainst += Number(match.score2 || 0);
+      b.legsFor += Number(match.score2 || 0); b.legsAgainst += Number(match.score1 || 0);
+      if (match.winner_id === a.playerId) { a.wins++; a.points += 2; b.losses++; }
+      else if (match.winner_id === b.playerId) { b.wins++; b.points += 2; a.losses++; }
+      else if (Number(match.score1) === Number(match.score2)) { a.draws++; b.draws++; a.points++; b.points++; }
+    });
+    return rows.sort((a, b) => b.points - a.points || b.wins - a.wins || (b.legsFor - b.legsAgainst) - (a.legsFor - a.legsAgainst) || b.legsFor - a.legsFor || a.name.localeCompare(b.name, 'sk'));
+  }
+
+  async function generatePlayoff(tournament) {
+    if (!canManageTournaments || !tournament || !tournamentGroups.length) return;
+    if (tournament.settings?.playoff_enabled === false) { setMessage('Pre tento turnaj je playoff vypnuté.'); return; }
+    const qualifiers = Number(qualifiersPerGroup || tournament.settings?.qualifiers_per_group);
+    if (!Number.isInteger(qualifiers) || qualifiers < 1 || qualifiers > 8) {
+      setMessage('Najskôr zadaj platný počet postupujúcich z každej skupiny (1 až 8).');
+      return;
+    }
+    const groupMatches = tournamentMatches.filter(m => !!m.group_id);
+    if (!groupMatches.length) {
+      setMessage('Najskôr vytvor zápasy skupinovej fázy.');
+      return;
+    }
+    const unfinished = groupMatches.filter(m =>
+      !['completed', 'finished'].includes(String(m.status || '').toLowerCase()) || !m.winner_id
+    );
+    if (unfinished.length) {
+      setMessage(`Playoff zatiaľ nemožno vytvoriť. Zostáva dohrať alebo potvrdiť ${unfinished.length} skupinových zápasov.`);
+      return;
+    }
+    const standings = tournamentGroups.map(group => ({ group, rows: calculateGroupStandings(tournament, group) }));
+    if (standings.some(item => item.rows.length < qualifiers)) {
+      setMessage('Niektorá skupina nemá dostatok hráčov pre zvolený počet postupujúcich.');
+      return;
+    }
+    const qualifiedByRank = [];
+    for (let rank = 0; rank < qualifiers; rank++) {
+      for (let i = 0; i < standings.length; i++) {
+        const sourceIndex = rank % 2 === 0 ? i : (standings.length - 1 - i);
+        const row = standings[sourceIndex]?.rows[rank];
+        if (row) qualifiedByRank.push(row);
+      }
+    }
+    let seeds = qualifiedByRank;
+    // Pri jednej skupine nasadíme pavúk klasicky: 1. vs 4., 2. vs 3. (pri 8/16 obdobne).
+    if (standings.length === 1 && qualifiedByRank.length >= 2 && (qualifiedByRank.length & (qualifiedByRank.length - 1)) === 0) {
+      const bracketOrder = size => {
+        let order = [1, 2];
+        while (order.length < size) {
+          const nextSize = order.length * 2;
+          order = order.flatMap(seed => [seed, nextSize + 1 - seed]);
+        }
+        return order;
+      };
+      seeds = bracketOrder(qualifiedByRank.length).map(seed => qualifiedByRank[seed - 1]);
+    }
+    if (seeds.length < 2 || (seeds.length & (seeds.length - 1)) !== 0) {
+      setMessage(`Počet postupujúcich (${seeds.length}) musí byť mocninou dvoch. Uprav počet skupín alebo postupujúcich na skupinu.`);
+      return;
+    }
+    if (tournamentMatches.some(m => !m.group_id)) {
+      setMessage('Playoff pavúk už existuje. Nový pavúk sa nevytvorí, aby sa neprepísali výsledky.');
+      return;
+    }
+    if (!window.confirm(`Vytvoriť prvé kolo playoff pre ${seeds.length} hráčov? Ďalšie kolá sa vytvoria po dohraní predchádzajúceho kola.`)) return;
+    setStructureBusy(true);
+    try {
+      const boardCount = Math.max(1, Number(tournament.board_count) || 1);
+      const rows = [];
+      for (let i = 0; i < seeds.length; i += 2) {
+        rows.push({
+          club_id: tournament.club_id,
+          tournament_id: tournament.id,
+          group_id: null,
+          player1_id: seeds[i].playerId,
+          player2_id: seeds[i + 1].playerId,
+          score1: 0,
+          score2: 0,
+          winner_id: null,
+          status: 'planned',
+          round_number: 1,
+          match_number: i / 2 + 1,
+          schedule_wave: 1,
+          board_number: ((i / 2) % boardCount) + 1,
+        });
+      }
+      const { error } = await supabase.from('matches').insert(rows);
+      if (error) throw error;
+      setMessage(`Prvé playoff kolo bolo vytvorené: ${seeds.length} hráčov, ${rows.length} zápasov.`);
+      await openTournamentStructure(tournament);
+    } catch (error) {
+      setMessage('Playoff sa nepodarilo vytvoriť: ' + error.message);
+    } finally {
+      setStructureBusy(false);
+    }
+  }
+
+  async function advancePlayoff(tournament, sourceMatches = null) {
+    if (!canManageTournaments || !tournament) return;
+
+    setStructureBusy(true);
+    try {
+      // Vždy pracujeme s čerstvými údajmi z databázy, nie so starým React state.
+      let matches = sourceMatches;
+      if (!matches) {
+        const { data, error } = await supabase
+          .from('matches')
+          .select('*')
+          .eq('tournament_id', tournament.id)
+          .order('round_number')
+          .order('match_number');
+        if (error) throw error;
+        matches = data || [];
+      }
+      const playoff = matches
+        .filter(m => !m.group_id)
+        .sort((a, b) => Number(a.round_number) - Number(b.round_number) || Number(a.match_number) - Number(b.match_number));
+
+      if (!playoff.length) {
+        setMessage('Pre tento turnaj ešte nie je vytvorený playoff pavúk.');
+        return;
+      }
+
+      const rounds = [...new Set(playoff.map(m => Number(m.round_number)).filter(Number.isFinite))].sort((a, b) => a - b);
+      const lastRound = rounds[rounds.length - 1];
+      const current = playoff.filter(m => Number(m.round_number) === lastRound);
+      const completedStatuses = ['completed', 'finished'];
+      const unfinished = current.filter(m =>
+        !completedStatuses.includes(String(m.status || '').toLowerCase()) || !m.winner_id
+      );
+
+      if (unfinished.length) {
+        setMessage(`Playoff pokračuje. Zostáva ukončiť ${unfinished.length} zápasov kola ${lastRound}.`);
+        return;
+      }
+
+      // Finále je posledný jediný zápas pavúka.
+      if (current.length === 1) {
+        const finalWinner = players.find(p => p.id === current[0].winner_id);
+        setMessage(`Turnaj je ukončený. Víťazom playoff je ${finalWinner?.name || 'víťaz finále'}.`);
+        return;
+      }
+
+      // Ochrana pred duplicitným vytvorením ďalšieho kola.
+      const nextRound = lastRound + 1;
+      if (playoff.some(m => Number(m.round_number) === nextRound)) {
+        setMessage(`Playoff kolo ${nextRound} už existuje. Nové zápasy sa nevytvorili.`);
+        return;
+      }
+
+      const winners = current
+        .sort((a, b) => Number(a.match_number) - Number(b.match_number))
+        .map(m => m.winner_id);
+
+      if (winners.length < 2 || winners.length % 2 !== 0) {
+        throw new Error('Počet postupujúcich nie je správny pre vytvorenie ďalšieho kola. Skontroluj pavúk.');
+      }
+
+      const boardCount = Math.max(1, Number(tournament.board_count) || 1);
+      const firstMatchNumber = Math.max(0, ...playoff.map(m => Number(m.match_number) || 0)) + 1;
+      const rows = [];
+
+      for (let i = 0; i < winners.length; i += 2) {
+        rows.push({
+          club_id: tournament.club_id,
+          tournament_id: tournament.id,
+          group_id: null,
+          player1_id: winners[i],
+          player2_id: winners[i + 1],
+          score1: 0,
+          score2: 0,
+          winner_id: null,
+          status: 'planned',
+          round_number: nextRound,
+          match_number: firstMatchNumber + i / 2,
+          schedule_wave: nextRound,
+          board_number: ((i / 2) % boardCount) + 1,
+        });
+      }
+
+      const { error } = await supabase.from('matches').insert(rows);
+      if (error) throw error;
+
+      setMessage(`Automaticky vytvorené playoff kolo ${nextRound}. Počet nových zápasov: ${rows.length}.`);
+      await openTournamentStructure(tournament);
+    } catch (error) {
+      setMessage('Pavúk sa nepodarilo aktualizovať: ' + (error?.message || 'Neznáma chyba'));
+    } finally {
+      setStructureBusy(false);
+    }
+  }
+
+  async function createPublicLink(matchId) {
+    if (!matchId) {
+      setPublicLinkError('Chýba ID živého zápasu.');
+      return;
+    }
+
+    setPublicLinkLoading(true);
+    setPublicLinkError('');
+
+    try {
+      const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+
+      const { data, error } = await supabase.rpc(
+        'sp_create_match_public_link',
+        {
+          p_match_id: matchId,
+          p_expires_at: expiresAt,
+        }
+      );
+
+      if (error) throw error;
+
+      const linkResult = Array.isArray(data) ? data[0] : data;
+
+      // Oprava: podporuje textový token aj viacero objektových formátov.
+      const token =
+        typeof linkResult === 'string'
+          ? linkResult
+          : linkResult?.token ||
+            linkResult?.public_token ||
+            linkResult?.data?.token ||
+            linkResult?.result?.token;
+
+      if (!token) {
+        throw new Error(
+          linkResult?.message ||
+          'Databáza nevrátila platný token verejného odkazu.'
+        );
+      }
+
+      const url = new URL(window.location.href);
+      url.search = '';
+      url.searchParams.set('watch', token);
+
+      setPublicMatchUrl(url.toString());
+      setPublicLinkError('');
+    } catch (error) {
+      setPublicLinkError(error?.message || 'Verejný odkaz sa nepodarilo vytvoriť.');
+    } finally {
+      setPublicLinkLoading(false);
+    }
+  }
+
+  async function startScheduledMatch(match) {
+    if (!match?.id || !match.player1_id || !match.player2_id) {
+      setMessage('Tento zápas ešte nemá pridelených oboch hráčov.');
+      return;
+    }
+    setMatchPlayer1(match.player1_id);
+    setMatchPlayer2(match.player2_id);
+    setLiveMatchId(match.id);
+    setMatchStarted(true);
+    setPage('Zápasy');
+    setPublicMatchUrl('');
+    setPublicLinkError('');
+    await createPublicLink(match.id);
+  }
+
+  async function startLiveMatch() {
+    if (!club || !matchPlayer1 || !matchPlayer2) return;
+
+    if (matchPlayer1 === matchPlayer2) {
+      setMessage('Jeden hráč nemôže hrať sám proti sebe.');
+      return;
+    }
+
+    setStartingMatch(true);
+    setMessage('');
+    setPublicMatchUrl('');
+    setPublicLinkError('');
+    setPublicLinkLoading(false);
+
+    try {
+      const { data: match, error: matchError } = await supabase
+        .from('matches')
+        .insert({
+          club_id: club.id,
+          player1_id: matchPlayer1,
+          player2_id: matchPlayer2,
+          score1: 501,
+          score2: 501,
+          live_remaining1: 501,
+          live_remaining2: 501,
+          live_current_player: 1,
+          live_legs1: 0,
+          live_legs2: 0,
+          live_status: 'playing',
+          live_legs_to_win: 3,
+          status: 'ongoing',
+        })
+        .select('id')
+        .single();
+
+      if (matchError) throw matchError;
+      if (!match?.id) throw new Error('Databáza nevrátila ID zápasu.');
+
+      setLiveMatchId(match.id);
+      setMatchStarted(true);
+      setMessage('Zápas bol vytvorený. Môžeš spustiť skórovanie.');
+
+      await createPublicLink(match.id);
+    } catch (error) {
+      setMessage('Zápas sa nepodarilo vytvoriť: ' + error.message);
+    } finally {
+      setStartingMatch(false);
+    }
+  }
+
+  async function copyPublicLink() {
+    if (!publicMatchUrl) return;
+
+    try {
+      await navigator.clipboard.writeText(publicMatchUrl);
+      setMessage('Verejný odkaz bol skopírovaný.');
+    } catch {
+      setMessage('Odkaz sa nepodarilo skopírovať. Označ ho a skopíruj ručne.');
+    }
+  }
+
+  function leaveLiveMatch() {
+    setMatchStarted(false);
+    setLiveMatchId(null);
+    setPublicMatchUrl('');
+    setPublicLinkError('');
+    setPublicLinkLoading(false);
+  }
+
+  const tournamentStats = useMemo(() => STATUS.map(item => ({
+    ...item,
+    count: item.id === 'all'
+      ? tournaments.filter(t => (t.settings?.list_state || 'active') === 'active').length
+      : item.id === 'archived' || item.id === 'removed'
+        ? tournaments.filter(t => (t.settings?.list_state || 'active') === item.id).length
+        : tournaments.filter(t => (t.settings?.list_state || 'active') === 'active' && t.status === item.id).length,
+  })), [tournaments]);
+
+  const filteredTournaments = useMemo(() => {
+    return tournaments.filter(t => {
+      const listState = t.settings?.list_state || 'active';
+      const matchesStatus = tournamentFilter === 'all'
+        ? listState === 'active'
+        : tournamentFilter === 'archived'
+          ? listState === 'archived'
+          : tournamentFilter === 'removed'
+            ? listState === 'removed'
+            : listState === 'active' && t.status === tournamentFilter;
+
+      const matchesSearch = `${t.name} ${t.location || ''}`
+        .toLowerCase()
+        .includes(search.toLowerCase());
+
+      return matchesStatus && matchesSearch;
+    }).sort((a, b) => {
+      const dateA = new Date(a.created_at || a.createdAt || a.event_date || 0).getTime();
+      const dateB = new Date(b.created_at || b.createdAt || b.event_date || 0).getTime();
+      return dateB - dateA;
+    });
+  }, [tournaments, tournamentFilter, search]);
+
+  const filteredPlayers = players.filter(p =>
+    `${p.name} ${p.nickname || ''}`
+      .toLowerCase()
+      .includes(search.toLowerCase())
+  );
+
+  const statusLabel = id => ({
+    planned: 'Pripravovaný',
+    ongoing: 'Prebieha',
+    completed: 'Ukončený',
+    cancelled: 'Zrušený',
+  }[id] || id);
+
+  const formatLabel = id => ({
+    single_elimination: 'Vyraďovací pavúk',
+    round_robin: 'Každý s každým',
+    groups_playoff: 'Skupiny + vyraďovací pavúk',
+    groups: 'Skupiny bez playoff',
+    groups_then_knockout: 'Skupiny + vyraďovací pavúk',
+    league: 'Liga – každý s každým',
+    custom: 'Vlastný kombinovaný systém',
+  }[id] || id);
+
+  if (!supabaseConfigured || !supabase) {
+    return (
+      <div className="sp-auth">
+        <h1>ŠÍPKY PRO</h1>
+        <p>Chýba konfigurácia Supabase.</p>
+      </div>
+    );
+  }
+
+  if (watchToken) return <PublicMatch token={watchToken} />;
+
+  if (loading) {
+    return (
+      <div className="sp-loading">
+        <div className="sp-spinner" />
+        <p>Načítavam Šípky Pro…</p>
+      </div>
+    );
+  }
+
+  if (!session) {
+    return (
+      <div className="sp-auth">
+        <form className="sp-auth-card" onSubmit={handleAuth}>
+          <div className="sp-logo">ŠÍPKY <span>PRO</span></div>
+          <p className="sp-kicker">DARTS MANAGEMENT PLATFORM</p>
+          <h1>{authMode === 'login' ? 'Prihlásenie' : 'Vytvoriť účet'}</h1>
+
+          {inviteToken && (
+            <div className="sp-invite-notice">
+              Máš klubovú pozvánku. Prihlás sa alebo si vytvor účet, aby si ju mohol prijať.
+            </div>
+          )}
+
+          <label>E-mail</label>
+          <input
+            type="email"
+            value={email}
+            onChange={e => setEmail(e.target.value)}
+            required
+          />
+
+          <label>Heslo</label>
+          <input
+            type="password"
+            value={password}
+            onChange={e => setPassword(e.target.value)}
+            required
+            minLength={6}
+          />
+
+          {authError && <p className="sp-error">{authError}</p>}
+
+          <button className="sp-primary" disabled={authBusy}>
+            {authBusy
+              ? 'Čakaj…'
+              : authMode === 'login'
+                ? 'Prihlásiť sa'
+                : 'Registrovať'}
+          </button>
+
+          <button
+            type="button"
+            className="sp-link"
+            onClick={() => {
+              setAuthMode(authMode === 'login' ? 'register' : 'login');
+              setAuthError('');
+            }}
+          >
+            {authMode === 'login'
+              ? 'Nemáš účet? Registrácia'
+              : 'Už máš účet? Prihlásenie'}
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  if (!club) {
+    const myRegistrationFor = tournament => registrations.find(r => r.tournament_id === tournament.id && ['registered', 'confirmed', 'waitlist'].includes(r.status));
+    const openTournaments = tournaments.filter(t => ['planned', 'ongoing'].includes(String(t.status || '').toLowerCase()) && (t.settings?.list_state || 'active') === 'active');
+    return (
+      <div className="sp-app sp-standalone-app">
+        <aside className="sp-sidebar">
+          <div className="sp-brand"><div className="sp-brand-mark">SP</div><div><strong>ŠÍPKY <span>PRO</span></strong><small>HRÁČSKE PROSTREDIE</small></div></div>
+          <div className="sp-club"><span>REŽIM ÚČTU</span><strong>Samostatný hráč</strong></div>
+          <nav>
+            <button className="selected"><LayoutDashboard size={19}/><span>Môj profil</span></button>
+            <button onClick={() => document.getElementById('standalone-tournaments')?.scrollIntoView({behavior:'smooth'})}><Trophy size={19}/><span>Otvorené turnaje</span></button>
+            <button onClick={() => document.getElementById('standalone-matches')?.scrollIntoView({behavior:'smooth'})}><Target size={19}/><span>Moje zápasy</span></button>
+          </nav>
+          <div className="sp-sidebar-bottom"><span className="sp-role">SAMOSTATNÝ HRÁČ</span><button onClick={logout}><LogOut size={17}/> Odhlásiť sa</button></div>
+        </aside>
+        <main className="sp-main"><header className="sp-topbar"><strong>ŠÍPKY PRO / HRÁČ</strong><span>{session.user.email}</span></header>
+          <section className="sp-content">
+            <div className="sp-page-title"><div><span className="sp-kicker">OSOBNÉ HRÁČSKE CENTRUM</span><h1>Môj profil</h1><p>Turnaje, zápasy a osobné výsledky na jednom mieste.</p></div></div>
+            {message && <div className="sp-notice">{message}</div>}
+            {!standalonePlayer ? (
+              <div className="sp-panel"><h2>Vytvor si hráčsky profil</h2><p>Profil bude patriť tvojmu účtu. Neskoršie schválené členstvo v klube ho prepojí bez straty výsledkov.</p>
+                <form className="sp-add-form" onSubmit={createStandaloneProfile}><input value={playerName} onChange={e=>setPlayerName(e.target.value)} placeholder="Meno a priezvisko" required/><input value={playerNickname} onChange={e=>setPlayerNickname(e.target.value)} placeholder="Prezývka (nepovinné)"/><button className="sp-primary" disabled={standaloneBusy}>{standaloneBusy?'Vytváram…':'Vytvoriť profil'}</button></form>
+              </div>
+            ) : (
+              <div className="sp-overview-grid"><div className="sp-panel"><span className="sp-kicker">HRÁČSKY PROFIL</span><h2>{standalonePlayer.name}</h2><p>{standalonePlayer.nickname || 'Samostatný hráč'}</p><span className="sp-registered-badge">Aktívny profil</span></div><div className="sp-panel"><span className="sp-kicker">MOJE VÝSLEDKY</span><h2>{standaloneMatches.filter(m=>['completed','finished'].includes(String(m.status).toLowerCase())).length}</h2><p>Ukončené zápasy v histórii</p></div><div className="sp-panel"><span className="sp-kicker">MOJE PRIHLÁŠKY</span><h2>{registrations.length}</h2><p>Aktívne turnajové registrácie</p></div></div>
+            )}
+            <div id="standalone-tournaments" className="sp-panel" style={{marginTop:22}}><div className="sp-page-title"><div><span className="sp-kicker">SÚŤAŽE PRE HRÁČOV</span><h2>Otvorené turnaje</h2><p>Môžeš sa prihlásiť aj na turnaje organizované klubmi, ak sú verejne dostupné.</p></div></div>
+              <div className="sp-tournament-list">{openTournaments.map(t=>{const reg=myRegistrationFor(t);const busy=registrationBusy===t.id;return <article className="sp-tournament-card" key={t.id}><div className="sp-tournament-card-top"><span className="sp-status">{t.status==='ongoing'?'Prebieha':'Pripravovaný'}</span><strong>{t.name}</strong></div><div className="sp-tournament-meta"><span><CalendarDays size={15}/> {t.event_date || 'Dátum neurčený'} {t.start_time?.slice(0,5)||''}</span><span><MapPin size={15}/> {t.location || 'Miesto neurčené'}</span><span><Users size={15}/> {t.max_players || 'Bez limitu'} hráčov</span></div><p>Hra: {t.game_type || '501'} · Predbežný systém: {formatLabel(t.settings?.preliminary_format || t.format)} · Štartovné: {Number(t.entry_fee||0).toFixed(2)} €</p>{reg?<div className="sp-my-registration"><span className={reg.status==='waitlist'?'sp-waiting-badge':'sp-registered-badge'}>{reg.status==='waitlist'?'Čakacia listina':'Prihlásený na turnaj'}</span><button className="sp-outline" disabled={busy} onClick={()=>cancelStandaloneRegistration(t)}><UserMinus size={15}/>Odhlásiť sa</button></div>:<button className="sp-primary" disabled={!standalonePlayer||busy||t.status!=='planned'} onClick={()=>registerStandaloneForTournament(t)}>{busy?'Spracúvam…':'Prihlásiť sa na turnaj'}</button>}</article>})}{!openTournaments.length&&<p className="sp-empty">Momentálne nie sú dostupné žiadne verejné turnaje.</p>}</div>
+            </div>
+            <div id="standalone-matches" className="sp-panel" style={{marginTop:22}}><span className="sp-kicker">OSOBNÁ HISTÓRIA</span><h2>Moje zápasy</h2>{standaloneMatches.length?<div className="sp-list">{standaloneMatches.map(m=><div className="sp-list-row" key={m.id}><strong>{m.tournaments?.name || 'Turnaj'}</strong><span>{m.score1 ?? '–'} : {m.score2 ?? '–'}</span><small>{m.status==='completed'||m.status==='finished'?'Ukončený zápas':'Rozpracovaný zápas'}</small></div>)}</div>:<p className="sp-empty">Zatiaľ nemáš zaznamenané žiadne zápasy.</p>}</div>
+          </section>
+        </main>
+        <style>{`
+        /* Samostatny hrac – samostatny vizualny system bez zasahu do klubovej casti */
+        .sp-standalone-app {
+          --sa-bg:#080f1d; --sa-card:#111d30; --sa-card2:#17263d;
+          --sa-line:rgba(148,163,184,.16); --sa-accent:#a78bfa; --sa-cyan:#67e8f9;
+          background:radial-gradient(ellipse at 82% -10%,rgba(124,58,237,.22),transparent 38%),#080f1d;
+          color:#f8fafc; min-height:100vh;
+        }
+        .sp-standalone-app .sp-sidebar {background:rgba(8,15,29,.96);border-color:var(--sa-line);padding:26px 18px;}
+        .sp-standalone-app .sp-brand {border-color:var(--sa-line);padding-bottom:24px;}
+        .sp-standalone-app .sp-brand-mark {background:linear-gradient(135deg,#7c3aed,#2563eb);box-shadow:0 8px 28px #7c3aed55;color:white;font-weight:900;}
+        .sp-standalone-app .sp-brand strong {letter-spacing:.08em;font-size:15px;}
+        .sp-standalone-app .sp-brand strong span {color:#a78bfa;}
+        .sp-standalone-app .sp-brand small,.sp-standalone-app .sp-club span {color:#94a3b8;letter-spacing:.13em;font-size:9px;}
+        .sp-standalone-app .sp-club {margin:22px 4px;padding:14px;border:1px solid var(--sa-line);border-radius:14px;background:#111d30;}
+        .sp-standalone-app .sp-club strong {display:block;margin-top:6px;font-size:14px;color:#e2e8f0;}
+        .sp-standalone-app .sp-sidebar nav {gap:7px;}
+        .sp-standalone-app .sp-sidebar nav button {border:1px solid transparent;border-radius:12px;padding:13px 14px;color:#aebbd0;transition:.2s;}
         .sp-standalone-app .sp-sidebar nav button.selected,.sp-standalone-app .sp-sidebar nav button:hover {background:linear-gradient(100deg,#6d28d933,#2563eb18);border-color:#8b5cf655;color:#fff;}
         .sp-standalone-app .sp-sidebar-bottom {border-top:1px solid var(--sa-line);padding-top:18px;}
         .sp-standalone-app .sp-sidebar-bottom button {border:0;background:transparent;color:#cbd5e1;padding:10px 8px;}
@@ -528,7 +2098,6 @@ GRANT EXECUTE ON FUNCTION public.sp_assign_tournament_registration_groups(uuid, 
                           <input type="number" min="1" max="64" placeholder="Zadaj počet" value={qualifiersPerGroup} onChange={e => setQualifiersPerGroup(e.target.value)} />
                         </label>
                         <div className="sp-structure-meta">Terče: <strong>{managedTournament.board_count || 1}</strong> · Prihlásení: <strong>{getTournamentRegistrations(managedTournament.id).length}</strong></div>
-                        <p className="sp-form-notice" style={{ gridColumn: '1 / -1' }}>Ak počet postupujúcich nebude 2, 4, 8, 16 alebo 32, systém automaticky doplní voľné postupy do najbližšieho väčšieho pavúka. Voľný postup získajú najvyššie nasadení hráči.</p>
                       </div>
                       )}
                       {['double_elimination', 'swiss', 'groups_final', 'consolation'].includes(managedTournament.format) && (
@@ -555,15 +2124,7 @@ GRANT EXECUTE ON FUNCTION public.sp_assign_tournament_registration_groups(uuid, 
                         <button className="sp-outline" disabled={structureBusy || structureLoading || !tournamentMatches.some(m => !m.group_id)} onClick={() => advancePlayoff(managedTournament)}>
                           Aktualizovať postup v pavúku
                         </button>
-                        <button
-                          className="sp-primary"
-                          disabled={structureBusy || structureLoading || !tournamentMatches.length || managedTournament.status === 'ongoing' || !tournamentMatches.some(m => m.player1_id && m.player2_id && !['completed', 'finished'].includes(String(m.status || '').toLowerCase()))}
-                          onClick={() => launchTournament(managedTournament)}
-                        >
-                          {managedTournament.status === 'ongoing' ? 'Turnaj je spustený' : 'SPUSTIŤ TURNAJ'}
-                        </button>
                       </div>
-                      <p className="sp-form-notice">Po vytvorení zápasov klikni na <strong>SPUSTIŤ TURNAJ</strong>. Potom pri konkrétnom zápase stlač <strong>Spustiť</strong> – otvorí sa živé počítadlo 501. Toto môžeš urobiť priamo na tablete.</p>
                       {structureLoading ? <p className="sp-empty">Načítavam štruktúru turnaja…</p> : (
                         <>
                           {tournamentGroups.map(group => {
@@ -580,8 +2141,8 @@ GRANT EXECUTE ON FUNCTION public.sp_assign_tournament_registration_groups(uuid, 
                                 </table></div>
                                 <div className="sp-group-matches">
                                   {groupMatches.map(match => {
-                                    const p1 = players.find(p => p.id === match.player1_id)?.name || 'Hráč 1';
-                                    const p2 = players.find(p => p.id === match.player2_id)?.name || 'Hráč 2';
+                                    const p1 = getTournamentPlayerName(match.player1_id, managedTournament.id);
+                                    const p2 = getTournamentPlayerName(match.player2_id, managedTournament.id);
                                     return <div className="sp-fixture" key={match.id}><span>{match.schedule_wave ? `Vlna ${match.schedule_wave}` : `Kolo ${match.round_number}`} · Terč {match.board_number || '—'}</span><strong>{p1} – {p2}</strong><b>{match.score1 ?? 0}:{match.score2 ?? 0}</b><small>{match.status || 'planned'}</small>{canManageTournaments && <button className="sp-outline sp-fixture-action" disabled={!match.player1_id || !match.player2_id || ['completed','finished'].includes(String(match.status).toLowerCase())} onClick={() => startScheduledMatch(match)}>Spustiť</button>}</div>;
                                   })}
                                 </div>
@@ -593,7 +2154,7 @@ GRANT EXECUTE ON FUNCTION public.sp_assign_tournament_registration_groups(uuid, 
                               <div className="sp-group-title"><h3>Playoff pavúk</h3><span>{tournamentMatches.filter(m => !m.group_id).length} pozícií</span></div>
                               {[...new Set(tournamentMatches.filter(m => !m.group_id).map(m => Number(m.round_number)))].sort((a,b)=>a-b).map(round => (
                                 <div className="sp-playoff-round" key={round}><strong>{round === Math.max(...tournamentMatches.filter(m => !m.group_id).map(m => Number(m.round_number))) ? 'Finále / posledné kolo' : `Kolo ${round}`}</strong>
-                                  {tournamentMatches.filter(m => !m.group_id && Number(m.round_number) === round).map(match => <div className="sp-fixture" key={match.id}><span>Zápas {match.match_number}</span><strong>{players.find(p => p.id === match.player1_id)?.name || 'Čaká na postup'} – {players.find(p => p.id === match.player2_id)?.name || 'Čaká na postup'}</strong><b>{match.score1 ?? 0}:{match.score2 ?? 0}</b><small>{match.winner_id ? 'Ukončený' : 'Pripravený'}</small>{canManageTournaments && <button className="sp-outline sp-fixture-action" disabled={!match.player1_id || !match.player2_id || !!match.winner_id} onClick={() => startScheduledMatch(match)}>Spustiť</button>}</div>)}
+                                  {tournamentMatches.filter(m => !m.group_id && Number(m.round_number) === round).map(match => <div className="sp-fixture" key={match.id}><span>Zápas {match.match_number}</span><strong>{getTournamentPlayerName(match.player1_id, managedTournament.id)} – {getTournamentPlayerName(match.player2_id, managedTournament.id)}</strong><b>{match.score1 ?? 0}:{match.score2 ?? 0}</b><small>{match.winner_id ? 'Ukončený' : 'Pripravený'}</small>{canManageTournaments && <button className="sp-outline sp-fixture-action" disabled={!match.player1_id || !match.player2_id || !!match.winner_id} onClick={() => startScheduledMatch(match)}>Spustiť</button>}</div>)}
                                 </div>
                               ))}
                             </div>
