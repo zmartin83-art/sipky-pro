@@ -140,6 +140,7 @@ function App() {
   const [tournamentMatches, setTournamentMatches] = useState([]);
   const [groupCount, setGroupCount] = useState(1);
   const [qualifiersPerGroup, setQualifiersPerGroup] = useState('4');
+  const [competitionRules, setCompetitionRules] = useState({ game_rule: 'double_out', legs_per_match: 3, sets_per_match: 1 });
   const [structureLoading, setStructureLoading] = useState(false);
   const [structureBusy, setStructureBusy] = useState(false);
 
