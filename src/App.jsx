@@ -616,6 +616,7 @@ function App() {
         setup_locked: editingTournament ? (tournamentForm.settings?.setup_locked ?? true) : true,
         registration_closed: editingTournament ? (tournamentForm.settings?.registration_closed ?? false) : false,
         competition_format_selected: editingTournament ? (tournamentForm.settings?.competition_format_selected ?? false) : false,
+        preliminary_format: tournamentForm.settings?.preliminary_format || tournamentForm.format || 'groups_playoff',
       },
       name: tournamentForm.name.trim(),
       club_id: club.id,
@@ -623,7 +624,7 @@ function App() {
         ? null
         : Number(tournamentForm.max_players),
       entry_fee: Number(tournamentForm.entry_fee || 0),
-      board_count: Number(tournamentForm.board_count || 8),
+      board_count: editingTournament ? Number(tournamentForm.board_count || editingTournament.board_count || 1) : undefined,
       event_date: tournamentForm.event_date || null,
       start_time: tournamentForm.start_time || null,
       registration_opens_at: tournamentForm.registration_opens_at
@@ -1473,7 +1474,7 @@ function App() {
               <div className="sp-overview-grid"><div className="sp-panel"><span className="sp-kicker">HRÁČSKY PROFIL</span><h2>{standalonePlayer.name}</h2><p>{standalonePlayer.nickname || 'Samostatný hráč'}</p><span className="sp-registered-badge">Aktívny profil</span></div><div className="sp-panel"><span className="sp-kicker">MOJE VÝSLEDKY</span><h2>{standaloneMatches.filter(m=>['completed','finished'].includes(String(m.status).toLowerCase())).length}</h2><p>Ukončené zápasy v histórii</p></div><div className="sp-panel"><span className="sp-kicker">MOJE PRIHLÁŠKY</span><h2>{registrations.length}</h2><p>Aktívne turnajové registrácie</p></div></div>
             )}
             <div id="standalone-tournaments" className="sp-panel" style={{marginTop:22}}><div className="sp-page-title"><div><span className="sp-kicker">SÚŤAŽE PRE HRÁČOV</span><h2>Otvorené turnaje</h2><p>Môžeš sa prihlásiť aj na turnaje organizované klubmi, ak sú verejne dostupné.</p></div></div>
-              <div className="sp-tournament-list">{openTournaments.map(t=>{const reg=myRegistrationFor(t);const busy=registrationBusy===t.id;return <article className="sp-tournament-card" key={t.id}><div className="sp-tournament-card-top"><span className="sp-status">{t.status==='ongoing'?'Prebieha':'Pripravovaný'}</span><strong>{t.name}</strong></div><div className="sp-tournament-meta"><span><CalendarDays size={15}/> {t.event_date || 'Dátum neurčený'} {t.start_time?.slice(0,5)||''}</span><span><MapPin size={15}/> {t.location || 'Miesto neurčené'}</span><span><Users size={15}/> {t.max_players || 'Bez limitu'} hráčov</span></div><p>Hra: {t.game_type || '501'} · Štartovné: {Number(t.entry_fee||0).toFixed(2)} €</p>{reg?<div className="sp-my-registration"><span className={reg.status==='waitlist'?'sp-waiting-badge':'sp-registered-badge'}>{reg.status==='waitlist'?'Čakacia listina':'Prihlásený na turnaj'}</span><button className="sp-outline" disabled={busy} onClick={()=>cancelStandaloneRegistration(t)}><UserMinus size={15}/>Odhlásiť sa</button></div>:<button className="sp-primary" disabled={!standalonePlayer||busy||t.status!=='planned'} onClick={()=>registerStandaloneForTournament(t)}>{busy?'Spracúvam…':'Prihlásiť sa na turnaj'}</button>}</article>})}{!openTournaments.length&&<p className="sp-empty">Momentálne nie sú dostupné žiadne verejné turnaje.</p>}</div>
+              <div className="sp-tournament-list">{openTournaments.map(t=>{const reg=myRegistrationFor(t);const busy=registrationBusy===t.id;return <article className="sp-tournament-card" key={t.id}><div className="sp-tournament-card-top"><span className="sp-status">{t.status==='ongoing'?'Prebieha':'Pripravovaný'}</span><strong>{t.name}</strong></div><div className="sp-tournament-meta"><span><CalendarDays size={15}/> {t.event_date || 'Dátum neurčený'} {t.start_time?.slice(0,5)||''}</span><span><MapPin size={15}/> {t.location || 'Miesto neurčené'}</span><span><Users size={15}/> {t.max_players || 'Bez limitu'} hráčov</span></div><p>Hra: {t.game_type || '501'} · Predbežný systém: {formatLabel(t.settings?.preliminary_format || t.format)} · Štartovné: {Number(t.entry_fee||0).toFixed(2)} €</p>{reg?<div className="sp-my-registration"><span className={reg.status==='waitlist'?'sp-waiting-badge':'sp-registered-badge'}>{reg.status==='waitlist'?'Čakacia listina':'Prihlásený na turnaj'}</span><button className="sp-outline" disabled={busy} onClick={()=>cancelStandaloneRegistration(t)}><UserMinus size={15}/>Odhlásiť sa</button></div>:<button className="sp-primary" disabled={!standalonePlayer||busy||t.status!=='planned'} onClick={()=>registerStandaloneForTournament(t)}>{busy?'Spracúvam…':'Prihlásiť sa na turnaj'}</button>}</article>})}{!openTournaments.length&&<p className="sp-empty">Momentálne nie sú dostupné žiadne verejné turnaje.</p>}</div>
             </div>
             <div id="standalone-matches" className="sp-panel" style={{marginTop:22}}><span className="sp-kicker">OSOBNÁ HISTÓRIA</span><h2>Moje zápasy</h2>{standaloneMatches.length?<div className="sp-list">{standaloneMatches.map(m=><div className="sp-list-row" key={m.id}><strong>{m.tournaments?.name || 'Turnaj'}</strong><span>{m.score1 ?? '–'} : {m.score2 ?? '–'}</span><small>{m.status==='completed'||m.status==='finished'?'Ukončený zápas':'Rozpracovaný zápas'}</small></div>)}</div>:<p className="sp-empty">Zatiaľ nemáš zaznamenané žiadne zápasy.</p>}</div>
           </section>
@@ -1860,6 +1861,39 @@ function App() {
                       ) : (
                       <>
                       <div className="sp-structure-controls">
+                        <label>Herné pravidlá
+                          <select value={managedTournament.settings?.game_rule || 'double_out'} onChange={e => {
+                            const value = e.target.value;
+                            setTournaments(current => current.map(item => item.id === managedTournament.id ? { ...item, settings: { ...(item.settings || {}), game_rule: value } } : item));
+                          }}>
+                            <option value="double_out">Double Out</option>
+                            <option value="single_out">Single Out</option>
+                            <option value="master_out">Master Out</option>
+                          </select>
+                        </label>
+                        <label>Legov na zápas
+                          <input type="number" min="1" max="99" value={managedTournament.settings?.legs_per_match ?? 3}
+                            onChange={e => setTournaments(current => current.map(item => item.id === managedTournament.id ? { ...item, settings: { ...(item.settings || {}), legs_per_match: Number(e.target.value) } } : item))} />
+                        </label>
+                        <label>Setov na zápas
+                          <input type="number" min="1" max="99" value={managedTournament.settings?.sets_per_match ?? 1}
+                            onChange={e => setTournaments(current => current.map(item => item.id === managedTournament.id ? { ...item, settings: { ...(item.settings || {}), sets_per_match: Number(e.target.value) } } : item))} />
+                        </label>
+                        <label>Počet terčov
+                          <input type="number" min="1" max="64" value={managedTournament.board_count || 1}
+                            onChange={e => setTournaments(current => current.map(item => item.id === managedTournament.id ? { ...item, board_count: Number(e.target.value) } : item))} />
+                        </label>
+                        <button className="sp-primary" disabled={structureBusy || !!tournamentGroups.length || !!tournamentMatches.length} onClick={async () => {
+                          const current = tournaments.find(item => item.id === managedTournament.id) || managedTournament;
+                          const { error } = await supabase.from('tournaments').update({
+                            settings: current.settings,
+                            board_count: Number(current.board_count || 1),
+                          }).eq('id', current.id);
+                          if (error) setMessage('Nastavenia súťaže sa nepodarilo uložiť: ' + error.message);
+                          else setMessage('Herné pravidlá, legy, sety a počet terčov boli uložené.');
+                        }}>Uložiť nastavenia súťaže</button>
+                      </div>
+                      <div className="sp-structure-controls">
                         <label>Systém súťaže
                           <select
                             value={managedTournament.format || 'groups_playoff'}
@@ -1888,6 +1922,10 @@ function App() {
                             }}
                           >
                             <option value="groups_playoff">Skupiny + playoff</option>
+                            <option value="double_elimination">Dvojité vyraďovanie</option>
+                            <option value="swiss">Švajčiarsky systém</option>
+                            <option value="groups_final">Skupiny + finálová skupina</option>
+                            <option value="consolation">Vyraďovanie s opravnou vetvou</option>
                             <option value="groups">Skupiny bez playoff</option>
                             <option value="round_robin">Každý s každým (jedna skupina)</option>
                             <option value="league">Liga – každý s každým</option>
@@ -1906,6 +1944,9 @@ function App() {
                         </label>
                         <div className="sp-structure-meta">Terče: <strong>{managedTournament.board_count || 1}</strong> · Prihlásení: <strong>{getTournamentRegistrations(managedTournament.id).length}</strong></div>
                       </div>
+                      )}
+                      {['double_elimination', 'swiss', 'groups_final', 'consolation'].includes(managedTournament.format) && (
+                        <p className="sp-form-notice">Tento systém je možné vybrať a uložiť, ale automatické rozlosovanie preň ešte nie je implementované. Zatiaľ nevytváraj zápasy týmto systémom.</p>
                       )}
                       <div className="sp-structure-actions">
                         {managedTournament.format === 'single_elimination' ? (
@@ -2356,21 +2397,27 @@ function App() {
                 </p>
               </div>
 
-              <label>
-                Herné pravidlá
-                <select value={tournamentForm.settings?.game_rule || 'double_out'} onChange={e => setTournamentForm({ ...tournamentForm, settings: { ...emptyTournament.settings, ...(tournamentForm.settings || {}), game_rule: e.target.value } })}>
-                  <option value="double_out">Double Out</option>
-                  <option value="single_out">Single Out</option>
-                  <option value="master_out">Master Out</option>
+              <label style={{ gridColumn: '1 / -1' }}>
+                Predbežný systém turnaja (iba informačne)
+                <select
+                  value={tournamentForm.settings?.preliminary_format || tournamentForm.format || 'groups_playoff'}
+                  onChange={e => setTournamentForm({
+                    ...tournamentForm,
+                    format: e.target.value,
+                    settings: { ...emptyTournament.settings, ...(tournamentForm.settings || {}), preliminary_format: e.target.value }
+                  })}
+                >
+                  <option value="single_elimination">Priame vyraďovanie (KO)</option>
+                  <option value="double_elimination">Dvojité vyraďovanie</option>
+                  <option value="round_robin">Skupinový systém – každý s každým</option>
+                  <option value="groups_playoff">Skupiny + playoff</option>
+                  <option value="league">Ligový systém – jedna spoločná tabuľka</option>
+                  <option value="swiss">Švajčiarsky systém</option>
+                  <option value="groups_final">Skupiny + finálová skupina</option>
+                  <option value="consolation">Vyraďovanie s opravnou vetvou</option>
+                  <option value="custom">Vlastný systém</option>
                 </select>
-              </label>
-              <label>
-                Legov na zápas
-                <input type="number" min="1" max="99" value={tournamentForm.settings?.legs_per_match ?? 3} onChange={e => setTournamentForm({ ...tournamentForm, settings: { ...emptyTournament.settings, ...(tournamentForm.settings || {}), legs_per_match: Number(e.target.value) } })} />
-              </label>
-              <label>
-                Setov na zápas
-                <input type="number" min="1" max="99" value={tournamentForm.settings?.sets_per_match ?? 1} onChange={e => setTournamentForm({ ...tournamentForm, settings: { ...emptyTournament.settings, ...(tournamentForm.settings || {}), sets_per_match: Number(e.target.value) } })} />
+                <small style={{ opacity: .75 }}>Ide len o predbežnú informáciu pre hráčov. Organizátor systém definitívne potvrdí po uzavretí registrácie.</small>
               </label>
               <label>
                 Stav
@@ -2402,10 +2449,6 @@ function App() {
                 <input type="number" min="0" step="0.01" value={tournamentForm.entry_fee} onChange={e => setTournamentForm({ ...tournamentForm, entry_fee: e.target.value })} />
               </label>
 
-              <label>
-                Počet terčov
-                <input type="number" min="1" value={tournamentForm.board_count} onChange={e => setTournamentForm({ ...tournamentForm, board_count: e.target.value })} />
-              </label>
             </div>
 
             <div className="sp-registration-form">
