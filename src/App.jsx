@@ -124,6 +124,13 @@ function App() {
   const [standalonePlayer, setStandalonePlayer] = useState(null);
   const [standaloneMatches, setStandaloneMatches] = useState([]);
   const [standaloneBusy, setStandaloneBusy] = useState(false);
+  const [availableClubs, setAvailableClubs] = useState([]);
+  const [membershipRequests, setMembershipRequests] = useState([]);
+  const [myMembershipRequests, setMyMembershipRequests] = useState([]);
+  const [myInvitations, setMyInvitations] = useState([]);
+  const [selectedClubToJoin, setSelectedClubToJoin] = useState('');
+  const [invitationEmail, setInvitationEmail] = useState('');
+  const [membershipBusy, setMembershipBusy] = useState(false);
 
   const [matchPlayer1, setMatchPlayer1] = useState('');
   const [matchPlayer2, setMatchPlayer2] = useState('');
@@ -178,11 +185,9 @@ function App() {
       return;
     }
 
-    if (inviteToken && !invitationProcessed.current) {
-      acceptInvitation();
-    } else {
-      loadClub();
-    }
+    // Pozvánku nikdy neprijímame automaticky po otvorení odkazu.
+    // Hráč ju najprv uvidí vo svojom profile a sám zvolí Prijať alebo Odmietnuť.
+    loadClub();
   }, [session]);
 
   function removeInviteFromUrl() {
@@ -257,7 +262,106 @@ function App() {
     ]);
 
     await loadRegistrations(data.club_id);
+    if (['admin', 'owner'].includes(String(data.role || '').toLowerCase())) {
+      await loadClubMembershipRequests(data.club_id);
+    } else {
+      setMembershipRequests([]);
+    }
     setLoading(false);
+  }
+
+  async function loadClubMembershipRequests(clubId = club?.id) {
+    if (!clubId) return;
+    const { data, error } = await supabase
+      .from('club_membership_requests')
+      .select('id, club_id, player_id, user_id, status, created_at, players(id, name, nickname)')
+      .eq('club_id', clubId)
+      .eq('status', 'pending')
+      .order('created_at', { ascending: true });
+    if (error) {
+      setMessage('Žiadosti o členstvo sa nepodarilo načítať: ' + error.message);
+      return;
+    }
+    setMembershipRequests(data || []);
+  }
+
+  async function loadStandaloneMembershipData() {
+    const emailAddress = String(session?.user?.email || '').toLowerCase();
+    const [{ data: clubs, error: clubsError }, { data: requests, error: requestsError }, { data: invitations, error: invitationsError }] = await Promise.all([
+      supabase.from('clubs').select('id, name').order('name'),
+      supabase.from('club_membership_requests').select('id, club_id, status, created_at, clubs(name)').eq('user_id', session.user.id).order('created_at', { ascending: false }),
+      supabase.from('club_invitations').select('id, club_id, invite_token, invited_email, role, created_at, expires_at, accepted_at, declined_at, clubs(name)').ilike('invited_email', emailAddress).is('accepted_at', null).is('declined_at', null).order('created_at', { ascending: false }),
+    ]);
+    if (clubsError) setMessage('Zoznam klubov sa nepodarilo načítať: ' + clubsError.message);
+    else setAvailableClubs(clubs || []);
+    if (requestsError) setMessage('Tvoje žiadosti sa nepodarilo načítať: ' + requestsError.message);
+    else setMyMembershipRequests(requests || []);
+    if (invitationsError) setMessage('Pozvánky sa nepodarilo načítať: ' + invitationsError.message);
+    else setMyInvitations(invitations || []);
+  }
+
+  async function requestClubMembership() {
+    if (!selectedClubToJoin) return;
+    setMembershipBusy(true);
+    const { error } = await supabase.rpc('request_club_membership', { p_club_id: selectedClubToJoin });
+    if (error) setMessage('Žiadosť sa nepodarilo odoslať: ' + error.message);
+    else {
+      setMessage('Žiadosť o členstvo bola odoslaná. Čaká na schválenie administrátorom klubu.');
+      await loadStandaloneMembershipData();
+    }
+    setMembershipBusy(false);
+  }
+
+  async function respondToClubInvitation(token, accept) {
+    setMembershipBusy(true);
+    const { error } = await supabase.rpc(accept ? 'accept_club_invitation' : 'reject_club_invitation', { p_token: token });
+    if (error) setMessage((accept ? 'Pozvánku sa nepodarilo prijať: ' : 'Pozvánku sa nepodarilo odmietnuť: ') + error.message);
+    else if (accept) {
+      setMessage('Pozvánka bola prijatá. Členstvo je aktívne.');
+      await loadClub();
+    } else {
+      setMessage('Pozvánka bola odmietnutá.');
+      await loadStandaloneMembershipData();
+    }
+    setMembershipBusy(false);
+  }
+
+  async function reviewMembershipRequest(requestId, approve) {
+    setMembershipBusy(true);
+    const { error } = await supabase.rpc('review_club_membership_request', {
+      p_request_id: requestId,
+      p_approve: approve,
+    });
+    if (error) setMessage('Žiadosť sa nepodarilo vybaviť: ' + error.message);
+    else {
+      setMessage(approve ? 'Žiadosť bola schválená.' : 'Žiadosť bola zamietnutá.');
+      await loadClubMembershipRequests();
+      await loadPlayers();
+    }
+    setMembershipBusy(false);
+  }
+
+  async function invitePlayerByEmail(event) {
+    event.preventDefault();
+    if (!invitationEmail.trim() || !club?.id) return;
+    setMembershipBusy(true);
+    const { data: token, error } = await supabase.rpc('create_club_invitation', {
+      p_club_id: club.id,
+      p_email: invitationEmail.trim().toLowerCase(),
+      p_role: 'viewer',
+    });
+    if (error) setMessage('Pozvánku sa nepodarilo vytvoriť: ' + error.message);
+    else {
+      const inviteUrl = `${window.location.origin}${window.location.pathname}?invite=${token}`;
+      try {
+        await navigator.clipboard.writeText(inviteUrl);
+        setMessage('Pozvánka bola vytvorená a odkaz skopírovaný. Pošli ho hráčovi.');
+      } catch {
+        setMessage('Pozvánka bola vytvorená. Odkaz: ' + inviteUrl);
+      }
+      setInvitationEmail('');
+    }
+    setMembershipBusy(false);
   }
 
   // Samostatný hráč má vlastný profil a prístup iba k verejným turnajom a svojim zápasom.
@@ -312,6 +416,7 @@ function App() {
       setRegistrations([]);
       setStandaloneMatches([]);
     }
+    await loadStandaloneMembershipData();
   }
 
   async function createStandaloneProfile(event) {
@@ -448,8 +553,12 @@ function App() {
       return;
     }
 
-    // Mená načítame aj samostatne podľa player_id. Vnorený Supabase vzťah
-    // players(...) môže byť pri niektorých schémach/RLS vrátený ako null.
+    // Mená účastníkov načítame cez bezpečnú RPC funkciu, ktorá vráti iba hráčov
+    // prihlásených do turnajov daného klubu. Tým sa obíde obmedzenie RLS pre voľných hráčov.
+    const { data: resolvedNames, error: namesError } = await supabase.rpc('get_tournament_player_names_for_club', { p_club_id: clubId });
+    const rpcPlayersById = Object.fromEntries((namesError ? [] : (resolvedNames || [])).map(player => [String(player.player_id), player]));
+
+    // Záložné načítanie podľa player_id; RLS môže vrátiť iba hráčov viditeľných aktuálnemu používateľovi.
     const playerIds = [...new Set((data || []).map(row => row.player_id).filter(Boolean))];
     let playersById = {};
     if (playerIds.length) {
@@ -465,11 +574,12 @@ function App() {
     const enrichedRegistrations = (data || []).map(row => {
       const joinedPlayer = Array.isArray(row.players) ? row.players[0] : row.players;
       const directPlayer = playersById[String(row.player_id)];
+      const rpcPlayer = rpcPlayersById[String(row.player_id)];
       return {
         ...row,
         players: joinedPlayer?.name
           ? joinedPlayer
-          : (directPlayer || joinedPlayer || null),
+          : (rpcPlayer || directPlayer || joinedPlayer || null),
       };
     });
     setRegistrations(enrichedRegistrations);
@@ -1628,6 +1738,22 @@ function App() {
             ) : (
               <div className="sp-overview-grid"><div className="sp-panel"><span className="sp-kicker">HRÁČSKY PROFIL</span><h2>{standalonePlayer.name}</h2><p>{standalonePlayer.nickname || 'Samostatný hráč'}</p><span className="sp-registered-badge">Aktívny profil</span></div><div className="sp-panel"><span className="sp-kicker">MOJE VÝSLEDKY</span><h2>{standaloneMatches.filter(m=>['completed','finished'].includes(String(m.status).toLowerCase())).length}</h2><p>Ukončené zápasy v histórii</p></div><div className="sp-panel"><span className="sp-kicker">MOJE PRIHLÁŠKY</span><h2>{registrations.length}</h2><p>Aktívne turnajové registrácie</p></div></div>
             )}
+            {standalonePlayer && <div className="sp-panel" style={{marginTop:22}}>
+              <span className="sp-kicker">ČLENSTVO V KLUBOCH</span>
+              <h2>Pridať sa ku klubu</h2>
+              <p>Vyber si registrovaný klub. Tvoja žiadosť sa odošle administrátorovi a členom sa staneš až po jeho schválení.</p>
+              <div className="sp-add-form">
+                <select value={selectedClubToJoin} onChange={e=>setSelectedClubToJoin(e.target.value)}>
+                  <option value="">Vyber klub</option>
+                  {availableClubs.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+                <button className="sp-primary" disabled={!selectedClubToJoin || membershipBusy} onClick={requestClubMembership}>{membershipBusy?'Odosielam…':'Odoslať žiadosť'}</button>
+              </div>
+              {myMembershipRequests.length>0 && <div className="sp-list">{myMembershipRequests.map(r=><div className="sp-list-row" key={r.id}><strong>{r.clubs?.name || 'Klub'}</strong><span>{r.status==='pending'?'Čaká na schválenie':r.status==='approved'?'Schválená':r.status==='rejected'?'Zamietnutá':'Zrušená'}</span><small>Žiadosť o členstvo</small></div>)}</div>}
+              <h2 style={{marginTop:24}}>Pozvánky do klubov</h2>
+              {myInvitations.length ? myInvitations.map(inv=><div className="sp-list-row" key={inv.id}><strong>{inv.clubs?.name || 'Klub'}</strong><span>Čaká na tvoju odpoveď</span><small>Rola: {inv.role}</small><div style={{display:'flex',gap:8,flexWrap:'wrap'}}><button className="sp-primary" disabled={membershipBusy} onClick={()=>respondToClubInvitation(inv.invite_token,true)}>Prijať pozvánku</button><button className="sp-outline" disabled={membershipBusy} onClick={()=>respondToClubInvitation(inv.invite_token,false)}>Odmietnuť</button></div></div>):<p className="sp-empty">Momentálne nemáš žiadne čakajúce pozvánky.</p>}
+            </div>}
+
             <div id="standalone-tournaments" className="sp-panel" style={{marginTop:22}}><div className="sp-page-title"><div><span className="sp-kicker">SÚŤAŽE PRE HRÁČOV</span><h2>Otvorené turnaje</h2><p>Môžeš sa prihlásiť aj na turnaje organizované klubmi, ak sú verejne dostupné.</p></div></div>
               <div className="sp-tournament-list">{openTournaments.map(t=>{const reg=myRegistrationFor(t);const busy=registrationBusy===t.id;return <article className="sp-tournament-card" key={t.id}><div className="sp-tournament-card-top"><span className="sp-status">{t.status==='ongoing'?'Prebieha':'Pripravovaný'}</span><strong>{t.name}</strong></div><div className="sp-tournament-meta"><span><CalendarDays size={15}/> {t.event_date || 'Dátum neurčený'} {t.start_time?.slice(0,5)||''}</span><span><MapPin size={15}/> {t.location || 'Miesto neurčené'}</span><span><Users size={15}/> {t.max_players || 'Bez limitu'} hráčov</span></div><p>Hra: {t.game_type || '501'} · Predbežný systém: {formatLabel(t.settings?.preliminary_format || t.format)} · Štartovné: {Number(t.entry_fee||0).toFixed(2)} €</p>{reg?<div className="sp-my-registration"><span className={reg.status==='waitlist'?'sp-waiting-badge':'sp-registered-badge'}>{reg.status==='waitlist'?'Čakacia listina':'Prihlásený na turnaj'}</span><button className="sp-outline" disabled={busy} onClick={()=>cancelStandaloneRegistration(t)}><UserMinus size={15}/>Odhlásiť sa</button></div>:<button className="sp-primary" disabled={!standalonePlayer||busy||t.status!=='planned'} onClick={()=>registerStandaloneForTournament(t)}>{busy?'Spracúvam…':'Prihlásiť sa na turnaj'}</button>}</article>})}{!openTournaments.length&&<p className="sp-empty">Momentálne nie sú dostupné žiadne verejné turnaje.</p>}</div>
             </div>
@@ -1673,6 +1799,7 @@ function App() {
         .sp-standalone-app .sp-overview-grid .sp-panel:not(:first-child) h2 {font-size:34px;color:#c4b5fd;}
         .sp-standalone-app .sp-add-form {display:flex;gap:10px;flex-wrap:wrap;margin-top:22px;}
         .sp-standalone-app .sp-add-form input {min-width:190px;flex:1;background:#0b1526;border:1px solid #334155;border-radius:12px;padding:14px 15px;color:#fff;outline:none;}
+        .sp-standalone-app .sp-add-form select {min-width:190px;flex:1;background:#0b1526;border:1px solid #334155;border-radius:12px;padding:14px 15px;color:#fff;outline:none;}
         .sp-standalone-app .sp-add-form input:focus {border-color:#8b5cf6;box-shadow:0 0 0 3px #8b5cf622;}
         .sp-standalone-app .sp-primary {border:0!important;border-radius:12px!important;background:linear-gradient(110deg,#7c3aed,#4f46e5)!important;color:#fff!important;font-weight:750;padding:13px 19px!important;box-shadow:0 8px 22px #6d28d933;}
         .sp-standalone-app .sp-primary:disabled {opacity:.48;box-shadow:none;}
@@ -1928,6 +2055,14 @@ function App() {
                 ))}
                 {!filteredPlayers.length && <p className="sp-empty">Nenašli sa žiadni hráči.</p>}
               </div>
+
+              {canManagePlayers && <div className="sp-panel" style={{marginTop:20}}>
+                <h2>Žiadosti o členstvo</h2>
+                {membershipRequests.length ? membershipRequests.map(req=><div className="sp-player-row" key={req.id}><div className="sp-player-info"><strong>{req.players?.name || 'Hráč'}</strong><small>{req.players?.nickname || 'Voľný hráč'}</small></div><div className="sp-player-actions"><button className="sp-primary" disabled={membershipBusy} onClick={()=>reviewMembershipRequest(req.id,true)}>Schváliť</button><button className="sp-outline" disabled={membershipBusy} onClick={()=>reviewMembershipRequest(req.id,false)}>Zamietnuť</button></div></div>):<p className="sp-empty">Nemáš žiadne čakajúce žiadosti.</p>}
+                <h2 style={{marginTop:24}}>Pozvať hráča do klubu</h2>
+                <p>Zadaj e-mail hráča. Vytvorí sa pozvánka a odkaz sa skopíruje na odoslanie hráčovi.</p>
+                <form className="sp-add-form" onSubmit={invitePlayerByEmail}><input type="email" value={invitationEmail} onChange={e=>setInvitationEmail(e.target.value)} placeholder="E-mail hráča" required/><button className="sp-primary" disabled={membershipBusy}>Vytvoriť pozvánku</button></form>
+              </div>}
             </>
           )}
 
