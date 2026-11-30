@@ -1,1 +1,361 @@
 
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { supabase } from './supabase';
+import { Trophy, Radio, RefreshCw, CalendarDays, MapPin, Target, Users } from 'lucide-react';
+
+export default function PublicTournament({ token }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [updatedAt, setUpdatedAt] = useState(null);
+
+  const load = useCallback(async (silent = false) => {
+    if (!token) return;
+    if (!silent) setLoading(true);
+    const { data: result, error: requestError } = await supabase.rpc('sp_get_public_tournament', { p_token: token });
+    if (requestError) {
+      setError(requestError.message || 'Turnaj sa nepodarilo načítať.');
+      setData(null);
+    } else if (!result?.tournament) {
+      setError('Tento verejný odkaz je neplatný alebo jeho platnosť vypršala.');
+      setData(null);
+    } else {
+      setError('');
+      setData(result);
+      setUpdatedAt(new Date());
+    }
+    setLoading(false);
+  }, [token]);
+
+  useEffect(() => {
+    load();
+    const timer = window.setInterval(() => load(true), 5000);
+    return () => window.clearInterval(timer);
+  }, [load]);
+
+  const playerNames = useMemo(() => {
+    const map = {};
+    (data?.registrations || []).forEach(p => { map[p.player_id] = p.name || p.nickname || 'Hráč'; });
+    (data?.matches || []).forEach(m => {
+      if (m.player1_id && m.player1_name) map[m.player1_id] = m.player1_name;
+      if (m.player2_id && m.player2_name) map[m.player2_id] = m.player2_name;
+      if (m.winner_id && m.winner_name) map[m.winner_id] = m.winner_name;
+    });
+    return map;
+  }, [data]);
+
+  const standings = useMemo(() => (data?.groups || []).map(group => {
+    const rows = (data?.registrations || []).filter(r => r.group_id === group.id).map(r => ({
+      player_id: r.player_id,
+      name: r.name || r.nickname || 'Hráč',
+      played: 0,
+      wins: 0,
+      losses: 0,
+      points: 0,
+      legsFor: 0,
+      legsAgainst: 0,
+    }));
+    const byId = Object.fromEntries(rows.map(r => [r.player_id, r]));
+    (data?.matches || [])
+      .filter(m => m.group_id === group.id && ['completed', 'finished'].includes(String(m.status || '').toLowerCase()) && m.winner_id)
+      .forEach(m => {
+        const a = byId[m.player1_id], b = byId[m.player2_id];
+        if (!a || !b) return;
+        a.played++;
+        b.played++;
+        a.legsFor += Number(m.score1 || 0);
+        a.legsAgainst += Number(m.score2 || 0);
+        b.legsFor += Number(m.score2 || 0);
+        b.legsAgainst += Number(m.score1 || 0);
+        if (m.winner_id === a.player_id) {
+          a.wins++;
+          a.points += 2;
+          b.losses++;
+        } else if (m.winner_id === b.player_id) {
+          b.wins++;
+          b.points += 2;
+          a.losses++;
+        }
+      });
+    rows.sort((a, b) =>
+      b.points - a.points ||
+      b.wins - a.wins ||
+      (b.legsFor - b.legsAgainst) - (a.legsFor - a.legsAgainst) ||
+      a.name.localeCompare(b.name, 'sk')
+    );
+    return { ...group, rows };
+  }), [data]);
+
+  const matches = data?.matches || [];
+  const completed = matches.filter(m => ['completed', 'finished'].includes(String(m.status || '').toLowerCase()));
+  const live = matches.filter(m =>
+    ['ongoing', 'playing'].includes(String(m.status || '').toLowerCase()) ||
+    m.live_status === 'playing'
+  );
+  const rounds = [...new Set(
+    matches.filter(m => !m.group_id).map(m => Number(m.round_number)).filter(Number.isFinite)
+  )].sort((a, b) => a - b);
+
+  const roundName = n =>
+    n === Math.max(...rounds) && rounds.length
+      ? 'Finále'
+      : rounds.length && n === rounds[rounds.length - 1] - 1
+        ? 'Semifinále'
+        : `Kolo ${n}`;
+
+  if (loading && !data) {
+    return <div className="pt-page"><div className="pt-state">Načítavam verejný turnaj…</div></div>;
+  }
+
+  if (error && !data) {
+    return (
+      <div className="pt-page">
+        <div className="pt-state">
+          <Trophy size={30} />
+          <h1>Šípky Pro</h1>
+          <p>{error}</p>
+        </div>
+      </div>
+    );
+  }
+
+  const t = data.tournament;
+
+  return (
+    <div className="pt-page">
+      <header className="pt-header">
+        <div className="pt-brand">
+          <span>SP</span>
+          <div>
+            <b>ŠÍPKY PRO</b>
+            <small>VEREJNÉ SLEDOVANIE TURNAJA</small>
+          </div>
+        </div>
+        <div className="pt-live">
+          <i /> LIVE PRENOS
+          <button onClick={() => load()} title="Obnoviť">
+            <RefreshCw size={16} />
+          </button>
+        </div>
+      </header>
+
+      <main className="pt-main">
+        <section className="pt-hero">
+          <div className="pt-kicker">TURNAJOVÉ CENTRUM</div>
+          <h1>{t.name}</h1>
+          <div className="pt-meta">
+            {t.event_date && <span><CalendarDays size={15} />{t.event_date} {t.start_time || ''}</span>}
+            {t.location && <span><MapPin size={15} />{t.location}</span>}
+            <span><Users size={15} />{data.registrations?.length || 0} hráčov</span>
+            <span><Target size={15} />{t.board_count || '–'} terčov</span>
+          </div>
+          <div className="pt-stats">
+            <div><strong>{matches.length}</strong><span>Zápasov</span></div>
+            <div><strong>{completed.length}</strong><span>Ukončených</span></div>
+            <div><strong>{live.length}</strong><span>Práve sa hrá</span></div>
+            <div><strong>{Math.max(0, matches.length - completed.length - live.length)}</strong><span>Čaká na hru</span></div>
+          </div>
+        </section>
+
+        {live.length > 0 && (
+          <section className="pt-section">
+            <h2><Radio size={19} /> Práve sa hrá</h2>
+            <div className="pt-match-grid">
+              {live.map(m => (
+                <article className="pt-match pt-match-live" key={m.id}>
+                  <div className="pt-match-top">
+                    <span>TERČ {m.board_number || '–'}</span>
+                    <b>LIVE</b>
+                  </div>
+                  <div className="pt-player">
+                    <strong>{m.player1_name || playerNames[m.player1_id] || 'Hráč 1'}</strong>
+                    <em>{m.live_remaining1 ?? m.score1 ?? '–'}</em>
+                  </div>
+                  <div className="pt-player">
+                    <strong>{m.player2_name || playerNames[m.player2_id] || 'Hráč 2'}</strong>
+                    <em>{m.live_remaining2 ?? m.score2 ?? '–'}</em>
+                  </div>
+                  <footer>Legy {m.live_legs1 ?? m.score1 ?? 0} : {m.live_legs2 ?? m.score2 ?? 0}</footer>
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {standings.length > 0 && (
+          <section className="pt-section">
+            <h2><Users size={19} /> Skupinové tabuľky</h2>
+            <div className="pt-groups">
+              {standings.map(g => (
+                <article className="pt-panel" key={g.id}>
+                  <h3>{g.name}</h3>
+                  <div className="pt-table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>#</th><th>Hráč</th><th>Z</th><th>V</th><th>Body</th><th>Legy</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {g.rows.map((r, i) => (
+                          <tr key={r.player_id}>
+                            <td>{i + 1}</td>
+                            <td>{r.name}</td>
+                            <td>{r.played}</td>
+                            <td>{r.wins}</td>
+                            <td><b>{r.points}</b></td>
+                            <td>{r.legsFor}:{r.legsAgainst}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {rounds.length > 0 && (
+          <section className="pt-section">
+            <h2><Trophy size={19} /> Playoff pavúk</h2>
+            <div className="pt-rounds">
+              {rounds.map(n => (
+                <div className="pt-round" key={n}>
+                  <h3>{roundName(n)}</h3>
+                  {matches
+                    .filter(m => !m.group_id && Number(m.round_number) === n)
+                    .sort((a, b) => Number(a.match_number) - Number(b.match_number))
+                    .map(m => (
+                      <article className="pt-bracket-match" key={m.id}>
+                        <div className={m.winner_id === m.player1_id ? 'winner' : ''}>
+                          {m.player1_name || playerNames[m.player1_id] || 'Čaká na postup'}
+                          <b>{m.score1 ?? 0}</b>
+                        </div>
+                        <div className={m.winner_id === m.player2_id ? 'winner' : ''}>
+                          {m.player2_name || playerNames[m.player2_id] || 'Čaká na postup'}
+                          <b>{m.score2 ?? 0}</b>
+                        </div>
+                        <small>
+                          {['completed', 'finished'].includes(String(m.status).toLowerCase())
+                            ? 'Ukončené'
+                            : m.status === 'ongoing'
+                              ? 'Prebieha'
+                              : `Terč ${m.board_number || '–'}`}
+                        </small>
+                      </article>
+                    ))}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        <section className="pt-section">
+          <h2><Target size={19} /> Program a výsledky zápasov</h2>
+          <div className="pt-panel pt-schedule">
+            {matches
+              .slice()
+              .sort((a, b) =>
+                Number(a.round_number || 0) - Number(b.round_number || 0) ||
+                Number(a.match_number || 0) - Number(b.match_number || 0)
+              )
+              .map(m => (
+                <div className="pt-schedule-row" key={m.id}>
+                  <span className="pt-board">{m.board_number ? `Terč ${m.board_number}` : 'Bez terča'}</span>
+                  <div>
+                    <b>{m.player1_name || playerNames[m.player1_id] || 'Čaká na hráča'}</b>
+                    <small>vs</small>
+                    <b>{m.player2_name || playerNames[m.player2_id] || 'Čaká na hráča'}</b>
+                  </div>
+                  <strong>{m.score1 ?? '–'} : {m.score2 ?? '–'}</strong>
+                  <span className="pt-status">
+                    {['completed', 'finished'].includes(String(m.status).toLowerCase())
+                      ? 'Koniec'
+                      : m.live_status === 'playing'
+                        ? 'LIVE'
+                        : m.status === 'ongoing'
+                          ? 'Prebieha'
+                          : 'Naplánované'}
+                  </span>
+                </div>
+              ))}
+            {!matches.length && <p className="pt-empty">Zápasy zatiaľ neboli vytvorené.</p>}
+          </div>
+        </section>
+
+        <footer className="pt-footer">
+          Automaticky aktualizované každých 5 sekúnd · {updatedAt ? `Posledná aktualizácia ${updatedAt.toLocaleTimeString('sk-SK')}` : ''}
+          <br />Šípky Pro – turnajové centrum
+        </footer>
+      </main>
+
+      <style>{`
+        .pt-page{min-height:100vh;background:#080f1c;color:#f8fafc;font-family:Inter,system-ui,sans-serif}
+        .pt-header{height:68px;padding:0 clamp(16px,4vw,48px);display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #263449;background:#0b1525;position:sticky;top:0;z-index:5}
+        .pt-brand{display:flex;align-items:center;gap:12px}
+        .pt-brand>span{display:grid;place-items:center;width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,#7c3aed,#2563eb);font-weight:900}
+        .pt-brand b,.pt-brand small{display:block;letter-spacing:.1em}
+        .pt-brand small{font-size:9px;color:#94a3b8;margin-top:3px}
+        .pt-live{display:flex;align-items:center;gap:8px;color:#86efac;font-size:11px;font-weight:800;letter-spacing:.1em}
+        .pt-live i{width:8px;height:8px;border-radius:50%;background:#22c55e;box-shadow:0 0 12px #22c55e}
+        .pt-live button{border:1px solid #334155;background:#152238;color:#cbd5e1;border-radius:8px;padding:7px;display:grid;place-items:center}
+        .pt-main{width:min(1180px,100%);margin:auto;padding:30px 20px 60px}
+        .pt-hero{padding:30px;border:1px solid #29384d;border-radius:22px;background:radial-gradient(circle at 90% 0%,#6d28d933,transparent 45%),linear-gradient(140deg,#17263b,#101b2c)}
+        .pt-kicker{font-size:10px;font-weight:800;letter-spacing:.18em;color:#a78bfa}
+        .pt-hero h1{font-size:clamp(28px,5vw,46px);margin:10px 0 18px;letter-spacing:-.04em}
+        .pt-meta{display:flex;gap:16px;flex-wrap:wrap;color:#aebbd0;font-size:12px}
+        .pt-meta span{display:flex;gap:7px;align-items:center}
+        .pt-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:26px}
+        .pt-stats div{padding:14px;background:#0b1526;border:1px solid #2b3a50;border-radius:13px}
+        .pt-stats strong,.pt-stats span{display:block}
+        .pt-stats strong{font-size:25px;color:#c4b5fd}
+        .pt-stats span{font-size:10px;color:#94a3b8;margin-top:3px}
+        .pt-section{margin-top:30px}
+        .pt-section h2{display:flex;align-items:center;gap:10px;font-size:20px;margin:0 0 15px}
+        .pt-section h2 svg{color:#a78bfa}
+        .pt-match-grid,.pt-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:13px}
+        .pt-panel,.pt-match{background:#111e31;border:1px solid #2a3a50;border-radius:16px;padding:17px}
+        .pt-match-live{border-color:#16a34a88;box-shadow:0 0 24px #16a34a12}
+        .pt-match-top{display:flex;justify-content:space-between;color:#94a3b8;font-size:10px;letter-spacing:.1em;margin-bottom:12px}
+        .pt-match-top b{color:#86efac}
+        .pt-player{display:flex;justify-content:space-between;align-items:center;padding:11px 0;border-bottom:1px solid #29384d;gap:10px}
+        .pt-player strong{font-size:14px}
+        .pt-player em{font-size:25px;font-style:normal;font-weight:900;color:#c4b5fd}
+        .pt-match footer{padding-top:12px;color:#94a3b8;font-size:11px}
+        .pt-panel h3,.pt-round h3{margin:0 0 12px;color:#c4b5fd}
+        .pt-table-wrap{overflow:auto}
+        table{width:100%;border-collapse:collapse;font-size:12px}
+        th,td{text-align:left;padding:9px 7px;border-bottom:1px solid #29384d;white-space:nowrap}
+        th{font-size:10px;color:#94a3b8}
+        .pt-rounds{display:flex;gap:14px;overflow-x:auto;padding-bottom:8px}
+        .pt-round{min-width:220px;flex:1}
+        .pt-bracket-match{background:#111e31;border:1px solid #2a3a50;border-radius:12px;padding:11px;margin-bottom:10px}
+        .pt-bracket-match div{display:flex;justify-content:space-between;gap:8px;padding:6px 0;font-size:12px;border-bottom:1px solid #29384d}
+        .pt-bracket-match .winner{color:#86efac;font-weight:800}
+        .pt-bracket-match small{display:block;color:#94a3b8;padding-top:8px}
+        .pt-schedule{padding:0 16px}
+        .pt-schedule-row{display:grid;grid-template-columns:80px minmax(0,1fr) 65px 90px;gap:12px;align-items:center;padding:13px 0;border-bottom:1px solid #29384d;font-size:12px}
+        .pt-schedule-row:last-child{border:0}
+        .pt-schedule-row>div{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+        .pt-schedule-row small{color:#64748b}
+        .pt-board,.pt-status{font-size:10px;color:#94a3b8}
+        .pt-schedule-row>strong{font-size:15px;color:#c4b5fd}
+        .pt-empty,.pt-state{color:#94a3b8;text-align:center;padding:28px}
+        .pt-state{min-height:100vh;display:flex;flex-direction:column;justify-content:center;align-items:center}
+        .pt-footer{text-align:center;color:#64748b;font-size:10px;line-height:1.8;margin-top:34px}
+        @media(max-width:620px){
+          .pt-main{padding:16px 12px 40px}
+          .pt-hero{padding:20px}
+          .pt-stats{grid-template-columns:repeat(2,1fr)}
+          .pt-schedule-row{grid-template-columns:62px minmax(0,1fr) 52px;gap:7px}
+          .pt-schedule-row .pt-status{grid-column:2/-1}
+          .pt-schedule-row>strong{font-size:13px}
+          .pt-header{height:58px}
+          .pt-brand small{font-size:8px}
+        }
+      `}</style>
+    </div>
+  );
+}
+
