@@ -235,6 +235,7 @@ function App() {
       .from('club_members')
       .select('club_id, role, clubs(id, name)')
       .eq('user_id', session.user.id)
+      .is('left_at', null)
       .limit(1)
       .maybeSingle();
 
