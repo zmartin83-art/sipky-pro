@@ -9,6 +9,7 @@ export default function LiveScore({
   player2 = 'Hráč 2',
   onFinish,
   matchId,
+  freePlay = false,
 }) {
   const [scores, setScores] = useState([START_SCORE, START_SCORE]);
   const [legs, setLegs] = useState([0, 0]);
@@ -21,7 +22,7 @@ export default function LiveScore({
   const [history, setHistory] = useState([]);
   const [bullHistory, setBullHistory] = useState([]);
   const [bullOffPhase, setBullOffPhase] = useState('opening');
-  const [message, setMessage] = useState('Načítavam zápas...');
+  const [message, setMessage] = useState(freePlay ? 'Voľná hra – pripravené na hru.' : 'Načítavam zápas...');
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
   const [undoConfirm, setUndoConfirm] = useState(false);
@@ -148,6 +149,13 @@ export default function LiveScore({
   }
 
   async function loadMatch(showLoading = false) {
+    if (freePlay) {
+      setLoading(false);
+      setBullOffPhase(null);
+      setMessage('Voľná hra – môžeš začať zapisovať.');
+      return;
+    }
+
     if (!matchId) {
       if (mountedRef.current) {
         setMessage('Chýba ID zápasu.');
@@ -285,10 +293,10 @@ export default function LiveScore({
       mountedRef.current = false;
       loadSequenceRef.current += 1;
     };
-  }, [matchId]);
+  }, [matchId, freePlay]);
 
   useEffect(() => {
-    if (!matchId) return undefined;
+    if (freePlay || !matchId) return undefined;
 
     const channel = supabase
       .channel(`live-score-${matchId}`)
@@ -372,6 +380,31 @@ export default function LiveScore({
       after < 0 ||
       after === 1 ||
       (after === 0 && !doubleOut);
+
+    if (freePlay) {
+      setSaving(true);
+      setVisitInput('');
+      setDoubleOut(false);
+      setDartsThisVisit(3);
+      const entry = {
+        player: currentPlayer, name: names[currentPlayer], scored: bust ? 0 : value,
+        entered: value, darts, bust, checkout, bullOff: false, leg: legs[0] + legs[1] + 1,
+      };
+      if (checkout) {
+        setPendingCheckout({ player: currentPlayer, dartsThrown: darts, matchFinished: false, freePlay: true, entry });
+        setCheckoutDart(null);
+        setMessage(`${activeName} zavrel leg. Ktorou šípkou?`);
+        setSaving(false);
+        return;
+      }
+      setHistory(old => { const next = [...old, entry]; historyRef.current = next; return next; });
+      if (!bust) setScores(old => old.map((score, index) => index === currentPlayer ? after : score));
+      setDartsUsed(old => old.map((count, index) => index === currentPlayer ? count + darts : count));
+      setCurrentPlayer(old => 1 - old);
+      setMessage(bust ? 'BUST – skóre sa vracia späť.' : 'Návšteva zapísaná.');
+      setSaving(false);
+      return;
+    }
 
     setSaving(true);
     setMessage('Ukladám návštevu...');
@@ -473,6 +506,30 @@ export default function LiveScore({
       label: `Zavreté ${checkoutDart}. šípkou`,
       matchFinished: pendingCheckout.matchFinished,
     };
+
+    if (pendingCheckout.freePlay) {
+      const completedEntry = { ...pendingCheckout.entry, checkoutDart, checkoutLabel: checkoutRecord.label };
+      const nextHistory = [...historyRef.current, completedEntry];
+      historyRef.current = nextHistory;
+      setHistory(nextHistory);
+      const nextLegs = [...legs];
+      nextLegs[pendingCheckout.player] += 1;
+      setLegs(nextLegs);
+      setScores([START_SCORE, START_SCORE]);
+      setDartsUsed([0, 0]);
+      setVisitInput('');
+      setDoubleOut(false);
+      setCurrentPlayer(1 - pendingCheckout.player);
+      const matchWon = nextLegs[pendingCheckout.player] >= legsToWin;
+      setPendingCheckout(null);
+      setCheckoutDart(null);
+      setMessage(matchWon ? `${names[pendingCheckout.player]} vyhráva voľnú hru ${nextLegs[0]} : ${nextLegs[1]}!` : `Leg získava ${names[pendingCheckout.player]}. Nasleduje ďalší leg.`);
+      if (matchWon) {
+        setMatchCompleted(true);
+        finishCallback({ legs: nextLegs, history: nextHistory, scores: [START_SCORE, START_SCORE], darts: [0, 0], checkout: checkoutRecord, saved: false, freePlay: true });
+      }
+      return;
+    }
 
     setHistory((old) => {
       const next = [...old];
