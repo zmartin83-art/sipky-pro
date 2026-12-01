@@ -147,6 +147,7 @@ function App() {
   const [matchPlayer1, setMatchPlayer1] = useState('');
   const [matchPlayer2, setMatchPlayer2] = useState('');
   const [matchStarted, setMatchStarted] = useState(false);
+  const [freePlayMode, setFreePlayMode] = useState(false);
   const [liveMatchId, setLiveMatchId] = useState(null);
   const [publicMatchUrl, setPublicMatchUrl] = useState('');
   const [publicTournamentLinks, setPublicTournamentLinks] = useState({});
@@ -1718,6 +1719,7 @@ function App() {
     setMatchPlayer1(match.player1_id);
     setMatchPlayer2(match.player2_id);
     setLiveMatchId(match.id);
+    setFreePlayMode(false);
     setMatchStarted(true);
     setPage('Zápasy');
     setPublicMatchUrl('');
@@ -1786,8 +1788,26 @@ function App() {
     }
   }
 
+  function startFreePlay() {
+    if (!matchPlayer1 || !matchPlayer2) {
+      setMessage('Vyber oboch hráčov pre voľnú hru.');
+      return;
+    }
+    if (matchPlayer1 === matchPlayer2) {
+      setMessage('Jeden hráč nemôže hrať sám proti sebe.');
+      return;
+    }
+    setMessage('');
+    setFreePlayMode(true);
+    setLiveMatchId(null);
+    setPublicMatchUrl('');
+    setPublicLinkError('');
+    setMatchStarted(true);
+  }
+
   function leaveLiveMatch() {
     setMatchStarted(false);
+    setFreePlayMode(false);
     setLiveMatchId(null);
     setPublicMatchUrl('');
     setPublicLinkError('');
@@ -2768,15 +2788,20 @@ function App() {
                       </label>
                     </div>
 
+                    <div style={{display:'flex',gap:10,flexWrap:'wrap',marginTop:20}}>
                     <button
                       className="sp-primary"
-                      style={{ marginTop: 20 }}
+                      style={{ marginTop: 0 }}
                       disabled={startingMatch || !matchPlayer1 || !matchPlayer2 || matchPlayer1 === matchPlayer2}
                       onClick={startLiveMatch}
                     >
                       <Target size={18} />
-                      {startingMatch ? 'Vytváram zápas…' : 'Vytvoriť a spustiť zápas'}
+                      {startingMatch ? 'Vytváram zápas…' : 'Vytvoriť a spustiť súťažný zápas'}
                     </button>
+                    <button className="sp-outline" type="button" style={{marginTop:0}} disabled={!matchPlayer1||!matchPlayer2||matchPlayer1===matchPlayer2} onClick={startFreePlay}>
+                      <Target size={18} /> Spustiť voľnú hru
+                    </button>
+                    </div>
 
                     {activePlayers.length < 2 && (
                       <p className="sp-empty">Na spustenie zápasu potrebuješ aspoň dvoch aktívnych hráčov.</p>
@@ -2789,7 +2814,7 @@ function App() {
                     ← Späť na zápasy
                   </button>
 
-                  <div className="sp-public-link">
+                  {!freePlayMode && <div className="sp-public-link">
                     <div>
                       <strong>Verejný odkaz pre divákov</strong>
                       <p>Pošli tento odkaz ľuďom, ktorí chcú sledovať zápas online.</p>
@@ -2818,16 +2843,22 @@ function App() {
                         </button>
                       )}
                     </div>
-                  </div>
+                  </div>}
 
                   <LiveScore
+                    freePlay={freePlayMode}
                     matchId={liveMatchId}
                     player1={players.find(p => p.id === matchPlayer1)?.name || 'Hráč 1'}
                     player2={players.find(p => p.id === matchPlayer2)?.name || 'Hráč 2'}
                     onFinish={async result => {
-                      setMessage(`Výsledok zápasu: ${result.legs[0]} : ${result.legs[1]}.`);
+                      setMessage(`${freePlayMode ? 'Voľná hra dokončená' : 'Výsledok zápasu'}: ${result.legs[0]} : ${result.legs[1]}.`);
                       setMatchStarted(false);
-                      setPage(managingTournamentId ? 'Turnaje' : 'Zápasy');
+                      setPage('Zápasy');
+                      if (freePlayMode) {
+                        setFreePlayMode(false);
+                        setLiveMatchId(null);
+                        return;
+                      }
 
                       // Zistíme, či ukončený zápas patrí do skupín alebo do playoff.
                       const { data: finishedMatch, error: finishedMatchError } = await supabase
@@ -2945,20 +2976,24 @@ function App() {
                 <h2>Založiť klub alebo družstvo</h2>
                 <p>Vyplň názov, vyber typ organizácie a pozvi najmenej päť hráčov bez aktívneho členstva v inom klube. Každý pozvaný hráč musí členstvo osobne potvrdiť. Po potvrdení môžeš žiadosť odoslať asociácii na schválenie.</p>
                 {message && <div className="sp-notice">{message}</div>}
-                <form className="sp-add-form" onSubmit={createClubCreationRequest}>
-                  <input value={creationName} onChange={e=>setCreationName(e.target.value)} placeholder="Názov klubu alebo družstva" required minLength={2}/>
+                <form className="sp-club-creation-form" onSubmit={createClubCreationRequest}>
+                  <label className="sp-creation-field">Názov klubu alebo družstva
+                    <input value={creationName} onChange={e=>setCreationName(e.target.value)} placeholder="Zadaj názov" required minLength={2}/>
+                  </label>
+                  <label className="sp-creation-field">Typ organizácie
                   <select value={creationType} onChange={e=>setCreationType(e.target.value)}>
                     <option value="team">Družstvo</option>
                     <option value="civic_association">Občianske združenie (OZ)</option>
                   </select>
-                  <label style={{display:'grid',gap:8,flexBasis:'100%'}}>
-                    <span>Vyber najmenej päť hráčov</span>
+                  </label>
+                  <label className="sp-creation-field sp-creation-players">
+                    <span>Vyber najmenej päť hráčov ({creationPlayers.length + (standalonePlayer ? 1 : 0)}/5)</span>
                     <select multiple value={creationPlayers} onChange={e=>setCreationPlayers(Array.from(e.target.selectedOptions,o=>o.value))} style={{minHeight:150}}>
                       {creationPlayerOptions.filter(p=>p.id!==standalonePlayer?.id).map(p=><option key={p.id} value={p.id}>{p.name}{p.nickname?` (${p.nickname})`:''}</option>)}
                     </select>
-                    <small>{standalonePlayer ? 'Tvoj samostatný hráčsky profil bude pridaný automaticky.' : 'Vyber päť alebo viac hráčov, ktorí zatiaľ nie sú členmi iného klubu.'} Vybraní hráči musia pozvánku potvrdiť.</small>
+                    <small>{standalonePlayer ? 'Tvoj samostatný hráčsky profil bude pridaný automaticky.' : 'Vyber päť alebo viac hráčov, ktorí zatiaľ nie sú členmi iného klubu.'} Vybraní hráči musia pozvánku potvrdiť. {creationPlayerOptions.length === 0 ? 'Momentálne nie sú dostupní žiadni ďalší hráči bez klubu.' : `Dostupných hráčov: ${creationPlayerOptions.filter(p=>p.id!==standalonePlayer?.id).length}.`}</small>
                   </label>
-                  <button className="sp-primary" disabled={creationBusy||!creationName.trim()||creationPlayers.length+(standalonePlayer?1:0)<5}>
+                  <button className="sp-primary sp-creation-submit" type="submit" disabled={creationBusy||!creationName.trim()||creationPlayers.length+(standalonePlayer?1:0)<5}>
                     {creationBusy?'Spracúvam…':'Vytvoriť žiadosť a pozvať hráčov'}
                   </button>
                 </form>
@@ -3462,6 +3497,14 @@ function App() {
           border-top:1px solid var(--line);
         }
         .sp-list-row span { margin-left:auto; color:var(--gold); font-size:12px; }
+        .sp-club-creation-form { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr) minmax(240px,1.2fr); gap:14px; align-items:stretch; margin:22px 0 4px; }
+        .sp-creation-field { display:flex; flex-direction:column; gap:9px; min-width:0; color:var(--gold2); font-size:12px; font-weight:750; }
+        .sp-creation-field input,.sp-creation-field select { display:block; box-sizing:border-box; width:100%; min-width:0; min-height:54px; padding:13px 14px; border:1px solid var(--line); border-radius:12px; background:#0b1b42; color:#fff; outline:none; }
+        .sp-creation-field select[multiple] { min-height:180px; height:180px; padding:8px; }
+        .sp-creation-field select[multiple] option { padding:8px; color:#fff; background:#10234b; }
+        .sp-creation-field small { color:var(--muted); font-size:11px; line-height:1.45; font-weight:500; }
+        .sp-creation-submit { min-height:54px; align-self:start; width:100%; white-space:normal; }
+        .sp-creation-submit:disabled { cursor:not-allowed; opacity:.55; }
         .sp-add-form { display:flex; gap:10px; margin:20px 0; }
         .sp-add-form input { flex:1; min-width:0; }
         .sp-player-row { min-height:65px; }
@@ -3777,6 +3820,8 @@ function App() {
           .sp-tournament-list { grid-template-columns:1fr; }
           .sp-overview-grid { grid-template-columns:1fr; }
           .sp-add-form { flex-direction:column; }
+          .sp-club-creation-form { grid-template-columns:1fr; }
+          .sp-creation-field select[multiple] { height:190px; }
           .sp-form-grid { grid-template-columns:1fr; }
           .sp-toolbar { align-items:flex-start; }
           .sp-tournament-meta { grid-template-columns:1fr 1fr; }
