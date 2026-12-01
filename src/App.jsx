@@ -156,6 +156,23 @@ function App() {
   const [publicLinkLoading, setPublicLinkLoading] = useState(false);
   const [startingMatch, setStartingMatch] = useState(false);
 
+  // Zapamätáme poslednú dvojicu hráčov pre ďalšiu voľnú hru (bez ukladania zápasu).
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('sipkypro_freeplay_players') || 'null');
+      if (saved && Array.isArray(saved) && saved.length === 2) {
+        if (saved[0]) setMatchPlayer1(current => current || saved[0]);
+        if (saved[1]) setMatchPlayer2(current => current || saved[1]);
+      }
+    } catch { /* neplatné lokálne nastavenie ignorujeme */ }
+  }, []);
+
+  useEffect(() => {
+    if (!matchPlayer1 && !matchPlayer2) return;
+    try { localStorage.setItem('sipkypro_freeplay_players', JSON.stringify([matchPlayer1, matchPlayer2])); }
+    catch { /* lokálne úložisko nemusí byť dostupné */ }
+  }, [matchPlayer1, matchPlayer2]);
+
   // Správa skupín a playoff turnaja
   const [managingTournamentId, setManagingTournamentId] = useState(null);
   const [tournamentGroups, setTournamentGroups] = useState([]);
