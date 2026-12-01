@@ -9,6 +9,7 @@ export default function PublicTournament({ token }) {
   const [loading, setLoading] = useState(true);
   const [updatedAt, setUpdatedAt] = useState(null);
   const [selectedMatchId, setSelectedMatchId] = useState(null);
+  const [matchFilter, setMatchFilter] = useState('all');
 
   const load = useCallback(async (silent = false) => {
     if (!token) return;
@@ -98,10 +99,17 @@ export default function PublicTournament({ token }) {
         ? (m?.player2_name || playerNames[m?.player2_id])
         : null) ||
     'určený víťaz';
-  const completed = matches.filter(m => ['completed', 'finished'].includes(String(m.status || '').toLowerCase()));
-  const live = matches.filter(m =>
+  const isCompleted = m => ['completed', 'finished'].includes(String(m.status || '').toLowerCase());
+  const isLive = m =>
     ['ongoing', 'playing'].includes(String(m.status || '').toLowerCase()) ||
-    m.live_status === 'playing'
+    String(m.live_status || '').toLowerCase() === 'playing';
+  const completed = matches.filter(isCompleted);
+  const live = matches.filter(isLive);
+  const waiting = matches.filter(m => !isCompleted(m) && !isLive(m));
+  const filteredMatches = matches.filter(m =>
+    matchFilter === 'live' ? isLive(m) :
+    matchFilter === 'completed' ? isCompleted(m) :
+    matchFilter === 'waiting' ? !isCompleted(m) && !isLive(m) : true
   );
   const rounds = [...new Set(
     matches.filter(m => !m.group_id).map(m => Number(m.round_number)).filter(Number.isFinite)
@@ -310,7 +318,25 @@ export default function PublicTournament({ token }) {
         <section className="pt-section">
           <h2><Target size={19} /> Program a výsledky zápasov</h2>
           <div className="pt-panel pt-schedule">
-            {matches
+            <div className="pt-match-filters" role="group" aria-label="Filtrovať zápasy podľa stavu">
+              {[
+                ['all', 'Všetky', matches.length],
+                ['live', 'LIVE', live.length],
+                ['waiting', 'Čakajúce', waiting.length],
+                ['completed', 'Ukončené', completed.length],
+              ].map(([key, label, count]) => (
+                <button
+                  type="button"
+                  key={key}
+                  className={matchFilter === key ? 'active' : ''}
+                  aria-pressed={matchFilter === key}
+                  onClick={() => setMatchFilter(key)}
+                >
+                  {label} <span>{count}</span>
+                </button>
+              ))}
+            </div>
+            {filteredMatches
               .slice()
               .sort((a, b) =>
                 Number(a.round_number || 0) - Number(b.round_number || 0) ||
@@ -346,6 +372,9 @@ export default function PublicTournament({ token }) {
                 </div>
               ))}
             {!matches.length && <p className="pt-empty">Zápasy zatiaľ neboli vytvorené.</p>}
+            {!!matches.length && !filteredMatches.length && (
+              <p className="pt-empty">V tejto kategórii momentálne nie sú žiadne zápasy.</p>
+            )}
           </div>
         </section>
 
@@ -453,6 +482,11 @@ export default function PublicTournament({ token }) {
         .pt-forfeit-note{margin:12px 2px 0;color:#fbbf24;font-size:11px;line-height:1.6}
         .pt-status{line-height:1.5}
         .pt-schedule{padding:0 16px}
+        .pt-match-filters{display:flex;gap:8px;flex-wrap:wrap;padding:14px 0 4px;border-bottom:1px solid #29384d}
+        .pt-match-filters button{display:flex;align-items:center;gap:8px;border:1px solid #334155;background:#17263b;color:#cbd5e1;border-radius:999px;padding:8px 12px;font-size:11px;font-weight:800;cursor:pointer}
+        .pt-match-filters button span{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:#0b1526;color:#a78bfa;font-size:10px}
+        .pt-match-filters button.active{background:#5b21b6;border-color:#8b5cf6;color:#fff}
+        .pt-match-filters button.active span{background:#7c3aed;color:#fff}
         .pt-schedule-row{display:grid;grid-template-columns:80px minmax(0,1fr) 65px 90px;gap:12px;align-items:center;padding:13px 0;border-bottom:1px solid #29384d;font-size:12px}
         .pt-schedule-row:last-child{border:0}
         .pt-schedule-row>div{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -487,6 +521,8 @@ export default function PublicTournament({ token }) {
           .pt-hero{padding:20px}
           .pt-stats{grid-template-columns:repeat(2,1fr)}
           .pt-schedule-row{grid-template-columns:62px minmax(0,1fr) 52px;gap:7px}
+          .pt-match-filters{gap:6px}
+          .pt-match-filters button{padding:7px 9px;font-size:10px}
           .pt-schedule-row .pt-status{grid-column:2/-1}
           .pt-schedule-row>strong{font-size:13px}
           .pt-header{height:58px}
