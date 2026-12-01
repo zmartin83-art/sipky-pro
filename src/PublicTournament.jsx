@@ -131,6 +131,10 @@ export default function PublicTournament({ token }) {
   }
 
   const t = data.tournament;
+  const publicUrl = typeof window !== 'undefined' ? window.location.href : '';
+  const qrImageUrl = publicUrl
+    ? `https://api.qrserver.com/v1/create-qr-code/?size=320x320&margin=12&data=${encodeURIComponent(publicUrl)}`
+    : '';
 
   return (
     <div className="pt-page">
@@ -165,6 +169,25 @@ export default function PublicTournament({ token }) {
             <div><strong>{completed.length}</strong><span>Ukončených</span></div>
             <div><strong>{live.length}</strong><span>Práve sa hrá</span></div>
             <div><strong>{Math.max(0, matches.length - completed.length - live.length)}</strong><span>Čaká na hru</span></div>
+          </div>
+        </section>
+
+        <section className="pt-section pt-qr-section">
+          <div className="pt-qr-card pt-qr-print">
+            <div className="pt-qr-copy">
+              <span className="pt-kicker">JEDEN ODKAZ PRE VŠETKÝCH</span>
+              <h2>QR kód turnaja</h2>
+              <p>Naskenuj QR kód mobilom a otvoríš verejné centrum turnaja s programom, výsledkami a živými zápasmi.</p>
+              <div className="pt-qr-actions">
+                <button type="button" onClick={() => window.print()}>Vytlačiť QR kód</button>
+                <button type="button" onClick={() => navigator.clipboard?.writeText(publicUrl)}>Kopírovať odkaz</button>
+              </div>
+              <small className="pt-qr-url">{publicUrl}</small>
+            </div>
+            <div className="pt-qr-image-wrap">
+              {qrImageUrl ? <img src={qrImageUrl} alt={`QR kód turnaja ${t.name}`} /> : <span>QR kód nie je dostupný</span>}
+              <b>ŠÍPKY PRO · {t.name}</b>
+            </div>
           </div>
         </section>
 
@@ -384,6 +407,16 @@ export default function PublicTournament({ token }) {
         .pt-live i{width:8px;height:8px;border-radius:50%;background:#22c55e;box-shadow:0 0 12px #22c55e}
         .pt-live button{border:1px solid #334155;background:#152238;color:#cbd5e1;border-radius:8px;padding:7px;display:grid;place-items:center}
         .pt-main{width:min(1180px,100%);margin:auto;padding:30px 20px 60px}
+        .pt-qr-card{display:grid;grid-template-columns:minmax(0,1fr) 230px;gap:24px;align-items:center;padding:22px;border:1px solid #334155;border-radius:18px;background:linear-gradient(135deg,#17263b,#101b2c)}
+        .pt-qr-copy h2{margin:8px 0;font-size:23px}
+        .pt-qr-copy p{max-width:560px;color:#aebbd0;font-size:13px;line-height:1.6}
+        .pt-qr-actions{display:flex;gap:9px;flex-wrap:wrap;margin:16px 0}
+        .pt-qr-actions button{border:1px solid #64748b;background:#26364d;color:#fff;border-radius:9px;padding:10px 14px;font-weight:700;cursor:pointer}
+        .pt-qr-actions button:first-child{background:#6d28d9;border-color:#8b5cf6}
+        .pt-qr-url{display:block;color:#94a3b8;font-size:10px;overflow-wrap:anywhere}
+        .pt-qr-image-wrap{display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px;background:#fff;border-radius:14px;color:#0f172a;text-align:center}
+        .pt-qr-image-wrap img{display:block;width:100%;max-width:200px;height:auto;image-rendering:pixelated}
+        .pt-qr-image-wrap b{font-size:10px;overflow-wrap:anywhere}
         .pt-hero{padding:30px;border:1px solid #29384d;border-radius:22px;background:radial-gradient(circle at 90% 0%,#6d28d933,transparent 45%),linear-gradient(140deg,#17263b,#101b2c)}
         .pt-kicker{font-size:10px;font-weight:800;letter-spacing:.18em;color:#a78bfa}
         .pt-hero h1{font-size:clamp(28px,5vw,46px);margin:10px 0 18px;letter-spacing:-.04em}
@@ -449,6 +482,8 @@ export default function PublicTournament({ token }) {
         .pt-modal-note{color:#94a3b8;font-size:11px;line-height:1.6;margin:16px 2px 0}
         @media(max-width:620px){
           .pt-main{padding:16px 12px 40px}
+          .pt-qr-card{grid-template-columns:1fr;gap:16px}
+          .pt-qr-image-wrap{justify-self:center;width:min(230px,100%)}
           .pt-hero{padding:20px}
           .pt-stats{grid-template-columns:repeat(2,1fr)}
           .pt-schedule-row{grid-template-columns:62px minmax(0,1fr) 52px;gap:7px}
@@ -456,6 +491,15 @@ export default function PublicTournament({ token }) {
           .pt-schedule-row>strong{font-size:13px}
           .pt-header{height:58px}
           .pt-brand small{font-size:8px}
+        }
+        @media print{
+          body{background:#fff!important}
+          .pt-page *{visibility:hidden!important}
+          .pt-qr-print,.pt-qr-print *{visibility:visible!important}
+          .pt-qr-print{position:absolute!important;left:0!important;top:0!important;width:100%!important;max-width:none!important;background:#fff!important;color:#111!important;border:0!important;box-shadow:none!important;grid-template-columns:1fr 240px!important}
+          .pt-qr-copy h2,.pt-qr-copy p,.pt-qr-copy .pt-kicker,.pt-qr-url{color:#111!important}
+          .pt-qr-actions{display:none!important}
+          .pt-qr-image-wrap{border:1px solid #ddd!important}
         }
       `}</style>
     </div>
