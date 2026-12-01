@@ -716,6 +716,7 @@ function GuestFreePlay({ onClose }) {
   const [legsPerSet, setLegsPerSet] = useState(3);
   const [maxRounds, setMaxRounds] = useState(15);
   const [openingBullOff, setOpeningBullOff] = useState(true);
+  const [openingBullOffPending, setOpeningBullOffPending] = useState(false);
 
   useEffect(() => {
     try {
@@ -788,6 +789,7 @@ function GuestFreePlay({ onClose }) {
     setCheckoutType('single');
     setNotice('');
     setConfirmEnd(false);
+    setOpeningBullOffPending(openingBullOff);
     setSetup(false);
   };
 
@@ -865,7 +867,7 @@ function GuestFreePlay({ onClose }) {
     if (next >= 0) setTurn(next);
   };
 
-  const endGame = () => { setPlayers([]); setHistory([]); setWinner(null); setSetup(true); setEntry(''); setCricketEntry(''); setNotice(''); setConfirmEnd(false); };
+  const endGame = () => { setPlayers([]); setHistory([]); setWinner(null); setSetup(true); setEntry(''); setCricketEntry(''); setNotice(''); setConfirmEnd(false); setOpeningBullOffPending(false); };
 
   const styles = {
     root: { minHeight: '100vh', background: '#081426', color: '#f5f7fb', padding: 18, fontFamily: 'Inter,system-ui,sans-serif' },
@@ -884,7 +886,23 @@ function GuestFreePlay({ onClose }) {
     {notice && <p style={{ color:'#ffb4b8' }}>{notice}</p>}<button style={{ ...styles.button, ...styles.gold, width:'100%', marginTop:22 }} onClick={start}>SPUSTIŤ VOĽNÚ HRU</button>
   </div></div>;
 
-  return <div style={styles.root}><div style={styles.panel}>
+  return <div style={styles.root}>
+  {openingBullOffPending && <div style={{ position:'fixed', inset:0, zIndex:10000, background:'rgba(0,0,0,.88)', display:'grid', placeItems:'center', padding:18 }}>
+    <div style={{ ...styles.panel, width:'min(560px,100%)', textAlign:'center' }}>
+      <div style={{ color:'#d9b45c', fontWeight:900, letterSpacing:2 }}>ÚVODNÝ ROZSTREL</div>
+      <h1>Hod na stred terča</h1>
+      <p style={{ color:'#9eacc1' }}>Hráči vykonajú rozstrel na stred mimo aplikácie. Vyber hráča, ktorý vyhral rozstrel a začne hru.</p>
+      <div style={{ display:'grid', gap:9 }}>
+        {players.map(p=><button key={p.id} style={{ ...styles.button, ...styles.gold, width:'100%', minHeight:54 }} onClick={()=>{
+          const idx=players.findIndex(x=>x.id===p.id);
+          setTurn(idx);
+          setOpeningBullOffPending(false);
+          setNotice(`${p.name} vyhral úvodný rozstrel a začína.`);
+        }}>{p.name} – VYHRAL ROZSTREL</button>)}
+      </div>
+    </div>
+  </div>}
+  <div style={styles.panel}>
     <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', gap:10, flexWrap:'wrap' }}><div><div style={{ color:'#d9b45c', fontSize:12, fontWeight:900, letterSpacing:2 }}>VOĽNÁ HRA / {mode}</div><h1 style={{ margin:'7px 0' }}>{mode==='Cricket'?'Cricket':'Zapisovanie skóre'}</h1><div style={{ color:'#9eacc1' }}>Bez registrácie · Bez ukladania výsledkov</div></div><button style={styles.button} onClick={()=>setConfirmEnd(true)}>Ukončiť hru</button></div>
     <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(180px,1fr))', gap:10, marginTop:20 }}>{players.map((p,i)=><div key={p.id} style={{ padding:14, borderRadius:12, border:`1px solid ${i===turn&&p.active?'#d9b45c':'#293b53'}`, background:p.active?'#0d192b':'#182235', opacity:p.active?1:.5 }}><div style={{ fontWeight:900, overflowWrap:'anywhere' }}>{p.name}</div>{mode==='Cricket'?<><div style={{ fontSize:25, fontWeight:900, color:'#f1d58d' }}>{p.points} bodov</div><div style={{ fontSize:12, color:'#9eacc1' }}>{CRICKET_TARGETS.map(t=>`${t}:${p.marks[t]}`).join(' · ')}</div></>:<div style={{ fontSize:36, fontWeight:950, color:'#f1d58d' }}>{p.score}</div>}{p.active&&i===turn&&<div style={{ color:'#d9b45c', fontWeight:900, marginTop:6 }}>NA ŤAHU</div>}{!p.active&&<div style={{ color:'#d9b45c', fontWeight:900, marginTop:6 }}>VYRADENÝ</div>}</div>)}</div>
     {!winner && current?.active && <div style={{ marginTop:22, padding:16, borderRadius:12, background:'#0d192b' }}><h2 style={{ marginTop:0 }}>Na ťahu: {current.name}</h2>{mode==='Cricket'?<><p style={{ color:'#9eacc1' }}>Zadaj najviac tri zásahy v jednom ťahu, napr. T20,S20,D19. S = jednoduchá, D = dvojitá, T = trojitá.</p><input style={styles.input} value={cricketEntry} onChange={e=>setCricketEntry(e.target.value)} placeholder="T20,S20,D19" onKeyDown={e=>e.key==='Enter'&&submitCricket()} /><button style={{ ...styles.button, ...styles.gold, width:'100%', marginTop:10 }} onClick={submitCricket}>ZAPÍSAŤ ŤAH</button></>:<><p style={{ color:'#9eacc1' }}>Zadaj súčet troch šípok (0–180). Ak zatváraš na nulu, označ typ poslednej šípky.</p><label style={{ display:'grid', gap:6, marginBottom:9 }}>Posledná šípka pri zatvorení<select style={styles.input} value={checkoutType} onChange={e=>setCheckoutType(e.target.value)}><option value="single">Single</option><option value="double">Double</option><option value="triple">Triple</option></select></label><input style={styles.input} inputMode="numeric" value={entry} onChange={e=>setEntry(e.target.value.replace(/\D/g,'').slice(0,3))} placeholder="Skóre návštevy" onKeyDown={e=>e.key==='Enter'&&submitX01()} /><div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:8, marginTop:10 }}>{[1,2,3,4,5,6,7,8,9,0,'⌫','Zmazať'].map(v=><button key={v} style={styles.button} onClick={()=>v==='⌫'?setEntry(s=>s.slice(0,-1)):v==='Zmazať'?setEntry(''):setEntry(s=>(s+v).slice(0,3))}>{v}</button>)}</div><button style={{ ...styles.button, ...styles.gold, width:'100%', marginTop:10 }} onClick={submitX01}>ZAPÍSAŤ NÁVŠTEVU</button></>}</div>}
