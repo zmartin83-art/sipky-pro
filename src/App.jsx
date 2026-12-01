@@ -148,6 +148,7 @@ function App() {
   const [matchPlayer2, setMatchPlayer2] = useState('');
   const [matchStarted, setMatchStarted] = useState(false);
   const [freePlayMode, setFreePlayMode] = useState(false);
+  const [freePlayConfig, setFreePlayConfig] = useState({ gameType: '501', checkoutMode: 'double', legsToWin: 3, setsEnabled: false, setsToWin: 2, legsPerSet: 3, openingBullOff: true, maxRounds: 15 });
   const [liveMatchId, setLiveMatchId] = useState(null);
   const [publicMatchUrl, setPublicMatchUrl] = useState('');
   const [publicTournamentLinks, setPublicTournamentLinks] = useState({});
@@ -2805,6 +2806,33 @@ function App() {
                       </label>
                     </div>
 
+                    <div className="sp-form-grid" style={{marginTop:16}}>
+                      <label>Herný režim
+                        <select value={freePlayConfig.gameType} onChange={e=>setFreePlayConfig(v=>({...v,gameType:e.target.value}))}>
+                          <option value="301">301</option><option value="501">501</option><option value="701">701</option>
+                        </select>
+                      </label>
+                      <label>Počet legov na výhru
+                        <select value={freePlayConfig.legsToWin} onChange={e=>setFreePlayConfig(v=>({...v,legsToWin:Number(e.target.value)}))}>
+                          {[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15].map(n=><option key={n} value={n}>{n}</option>)}
+                        </select>
+                      </label>
+                      <label>Ukončenie hry
+                        <select value={freePlayConfig.checkoutMode || 'double'} onChange={e=>setFreePlayConfig(v=>({...v,checkoutMode:e.target.value}))}>
+                          <option value="double">Double Out</option><option value="bull">Bull Out</option><option value="straight">Straight Out</option>
+                        </select>
+                      </label>
+                      <label style={{display:'flex',alignItems:'center',gap:8}}><input type="checkbox" checked={freePlayConfig.setsEnabled} onChange={e=>setFreePlayConfig(v=>({...v,setsEnabled:e.target.checked}))}/> Hrať na sety</label>
+                      {freePlayConfig.setsEnabled && <>
+                        <label>Počet setov na výhru
+                          <select value={freePlayConfig.setsToWin} onChange={e=>setFreePlayConfig(v=>({...v,setsToWin:Number(e.target.value)}))}>{[1,2,3,4,5,6,7].map(n=><option key={n} value={n}>{n}</option>)}</select>
+                        </label>
+                        <label>Legov v jednom sete
+                          <select value={freePlayConfig.legsPerSet} onChange={e=>setFreePlayConfig(v=>({...v,legsPerSet:Number(e.target.value)}))}>{[1,2,3,4,5,6,7,8,9].map(n=><option key={n} value={n}>{n}</option>)}</select>
+                        </label>
+                      </>}
+                      <label style={{display:'flex',alignItems:'center',gap:8}}><input type="checkbox" checked={freePlayConfig.openingBullOff} onChange={e=>setFreePlayConfig(v=>({...v,openingBullOff:e.target.checked}))}/> Úvodný rozstrel na stred</label>
+                    </div>
                     <div style={{display:'flex',gap:10,flexWrap:'wrap',marginTop:20}}>
                     <button
                       className="sp-primary"
@@ -2864,6 +2892,7 @@ function App() {
 
                   <LiveScore
                     freePlay={freePlayMode}
+                    freePlayConfig={freePlayConfig}
                     matchId={liveMatchId}
                     player1={players.find(p => p.id === matchPlayer1)?.name || 'Hráč 1'}
                     player2={players.find(p => p.id === matchPlayer2)?.name || 'Hráč 2'}

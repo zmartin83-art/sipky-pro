@@ -10,18 +10,28 @@ export default function LiveScore({
   onFinish,
   matchId,
   freePlay = false,
+  freePlayConfig = {},
 }) {
-  const [scores, setScores] = useState([START_SCORE, START_SCORE]);
+  const gameStartScore = [301, 501, 701].includes(Number(freePlayConfig.gameType)) ? Number(freePlayConfig.gameType) : START_SCORE;
+  const maxDarts = Math.max(3, Math.min(90, Number(freePlayConfig.maxRounds || 15) * 3));
+  const configuredLegsToWin = Math.max(1, Math.min(15, Number(freePlayConfig.legsToWin || 3)));
+  const setsEnabled = Boolean(freePlay && freePlayConfig.setsEnabled);
+  const setsToWin = Math.max(1, Math.min(7, Number(freePlayConfig.setsToWin || 2)));
+  const legsPerSet = Math.max(1, Math.min(9, Number(freePlayConfig.legsPerSet || 3)));
+  const [scores, setScores] = useState([gameStartScore, gameStartScore]);
   const [legs, setLegs] = useState([0, 0]);
-  const [legsToWin, setLegsToWin] = useState(3);
+  const [sets, setSets] = useState([0, 0]);
+  const [legsToWin, setLegsToWin] = useState(configuredLegsToWin);
   const [currentPlayer, setCurrentPlayer] = useState(0);
   const [visitInput, setVisitInput] = useState('');
   const [doubleOut, setDoubleOut] = useState(false);
+  const [bullOut, setBullOut] = useState(false);
+  const checkoutMode = freePlayConfig.checkoutMode || 'double';
   const [dartsThisVisit, setDartsThisVisit] = useState(3);
   const [dartsUsed, setDartsUsed] = useState([0, 0]);
   const [history, setHistory] = useState([]);
   const [bullHistory, setBullHistory] = useState([]);
-  const [bullOffPhase, setBullOffPhase] = useState('opening');
+  const [bullOffPhase, setBullOffPhase] = useState(freePlay && freePlayConfig.openingBullOff === false ? null : 'opening');
   const [message, setMessage] = useState(freePlay ? 'Voľná hra – pripravené na hru.' : 'Načítavam zápas...');
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -42,7 +52,7 @@ export default function LiveScore({
 
   const remainingDarts = Math.max(
     0,
-    MAX_DARTS - Number(dartsUsed[currentPlayer] || 0)
+    maxDarts - Number(dartsUsed[currentPlayer] || 0)
   );
 
   useEffect(() => {
@@ -152,8 +162,10 @@ export default function LiveScore({
   async function loadMatch(showLoading = false) {
     if (freePlay) {
       setLoading(false);
-      setBullOffPhase('opening');
-      setMessage('Voľná hra – najskôr určite začínajúceho hráča rozstrelom na stred.');
+      setBullOffPhase(freePlayConfig.openingBullOff === false ? null : 'opening');
+      setScores([gameStartScore, gameStartScore]);
+      setLegsToWin(configuredLegsToWin);
+      setMessage(freePlayConfig.openingBullOff === false ? 'Voľná hra – začína prvý hráč.' : 'Voľná hra – najskôr určite začínajúceho hráča rozstrelom na stred.');
       return;
     }
 
@@ -354,7 +366,7 @@ export default function LiveScore({
   function saveFreePlayUndoSnapshot() {
     if (!freePlay) return;
     freePlayUndoRef.current.push({
-      scores: [...scores], legs: [...legs], currentPlayer, dartsUsed: [...dartsUsed],
+      scores: [...scores], legs: [...legs], sets: [...sets], currentPlayer, dartsUsed: [...dartsUsed],
       history: [...historyRef.current], bullHistory: [...bullHistory],
       bullOffPhase, matchCompleted, pendingCheckout, checkoutDart, message,
     });
@@ -385,7 +397,7 @@ export default function LiveScore({
     const before = Number(scores[currentPlayer]);
     const after = before - value;
 
-    const checkout = after === 0 && doubleOut === true;
+    const checkout = after === 0 && (checkoutMode === 'straight' || (checkoutMode === 'double' && doubleOut) || (checkoutMode === 'bull' && bullOut));
 
     const bust =
       after < 0 ||
@@ -397,6 +409,7 @@ export default function LiveScore({
       setSaving(true);
       setVisitInput('');
       setDoubleOut(false);
+      setBullOut(false);
       setDartsThisVisit(3);
       const entry = {
         player: currentPlayer, name: names[currentPlayer], scored: bust ? 0 : value,
@@ -415,7 +428,7 @@ export default function LiveScore({
       const nextDartsUsed = dartsUsed.map((count, index) => index === currentPlayer ? count + darts : count);
       setDartsUsed(nextDartsUsed);
       setCurrentPlayer(old => 1 - old);
-      if (nextDartsUsed[0] >= MAX_DARTS && nextDartsUsed[1] >= MAX_DARTS) {
+      if (nextDartsUsed[0] >= maxDarts && nextDartsUsed[1] >= maxDarts) {
         setBullOffPhase('final');
         setMessage('Obaja hráči odohrali 15 kôl (45 šípok). O víťazovi rozhodne rozstrel na stred.');
       } else {
@@ -447,6 +460,7 @@ export default function LiveScore({
 
       setVisitInput('');
       setDoubleOut(false);
+      setBullOut(false);
       setDartsThisVisit(3);
 
       await loadMatch(false);
@@ -533,19 +547,31 @@ export default function LiveScore({
       setHistory(nextHistory);
       const nextLegs = [...legs];
       nextLegs[pendingCheckout.player] += 1;
+      let nextSets = [...sets];
+      let matchWon = false;
+      if (setsEnabled && nextLegs[pendingCheckout.player] >= legsPerSet) {
+        nextSets[pendingCheckout.player] += 1;
+        nextLegs[0] = 0;
+        nextLegs[1] = 0;
+        matchWon = nextSets[pendingCheckout.player] >= setsToWin;
+      } else if (!setsEnabled) {
+        matchWon = nextLegs[pendingCheckout.player] >= legsToWin;
+      }
       setLegs(nextLegs);
-      setScores([START_SCORE, START_SCORE]);
+      setSets(nextSets);
+      setScores([gameStartScore, gameStartScore]);
       setDartsUsed([0, 0]);
       setVisitInput('');
       setDoubleOut(false);
+      setBullOut(false);
       setCurrentPlayer(1 - pendingCheckout.player);
-      const matchWon = nextLegs[pendingCheckout.player] >= legsToWin;
       setPendingCheckout(null);
       setCheckoutDart(null);
-      setMessage(matchWon ? `${names[pendingCheckout.player]} vyhráva voľnú hru ${nextLegs[0]} : ${nextLegs[1]}!` : `Leg získava ${names[pendingCheckout.player]}. Nasleduje ďalší leg.`);
+      const scoreLabel = setsEnabled ? `sety ${nextSets[0]} : ${nextSets[1]}` : `legy ${nextLegs[0]} : ${nextLegs[1]}`;
+      setMessage(matchWon ? `${names[pendingCheckout.player]} vyhráva voľnú hru (${scoreLabel})!` : `Leg získava ${names[pendingCheckout.player]}. ${setsEnabled && nextLegs[0] === 0 && nextLegs[1] === 0 ? 'Set je ukončený. ' : ''}Nasleduje ďalší leg.`);
       if (matchWon) {
         setMatchCompleted(true);
-        finishCallback({ legs: nextLegs, history: nextHistory, scores: [START_SCORE, START_SCORE], darts: [0, 0], checkout: checkoutRecord, saved: false, freePlay: true });
+        finishCallback({ legs: nextLegs, sets: nextSets, history: nextHistory, scores: [gameStartScore, gameStartScore], darts: [0, 0], checkout: checkoutRecord, saved: false, freePlay: true });
       }
       return;
     }
@@ -608,16 +634,27 @@ export default function LiveScore({
       } else {
         const nextLegs = [...legs];
         nextLegs[winnerSlot] += 1;
+        let nextSets = [...sets];
+        let won = false;
+        if (setsEnabled && nextLegs[winnerSlot] >= legsPerSet) {
+          nextSets[winnerSlot] += 1;
+          nextLegs[0] = 0;
+          nextLegs[1] = 0;
+          won = nextSets[winnerSlot] >= setsToWin;
+        } else if (!setsEnabled) {
+          won = nextLegs[winnerSlot] >= legsToWin;
+        }
         setLegs(nextLegs);
-        const won = nextLegs[winnerSlot] >= legsToWin;
+        setSets(nextSets);
         setBullOffPhase(null);
-        setScores([START_SCORE, START_SCORE]);
+        setScores([gameStartScore, gameStartScore]);
         setDartsUsed([0, 0]);
         setCurrentPlayer(1 - winnerSlot);
-        setMessage(won ? `${names[winnerSlot]} vyhráva voľnú hru ${nextLegs[0]} : ${nextLegs[1]}!` : `${names[winnerSlot]} vyhráva leg rozstrelom na stred.`);
+        const scoreLabel = setsEnabled ? `sety ${nextSets[0]} : ${nextSets[1]}` : `legy ${nextLegs[0]} : ${nextLegs[1]}`;
+        setMessage(won ? `${names[winnerSlot]} vyhráva voľnú hru (${scoreLabel})!` : `${names[winnerSlot]} vyhráva leg rozstrelom na stred.`);
         if (won) {
           setMatchCompleted(true);
-          finishCallback({ legs: nextLegs, history, scores: [START_SCORE, START_SCORE], darts: [0, 0], saved: false, freePlay: true, bullOff: true });
+          finishCallback({ legs: nextLegs, sets: nextSets, history, scores: [gameStartScore, gameStartScore], darts: [0, 0], saved: false, freePlay: true, bullOff: true });
         }
       }
       return;
@@ -694,12 +731,12 @@ export default function LiveScore({
     if (freePlay) {
       const previous = freePlayUndoRef.current.pop();
       if (!previous) { setMessage('Nie je čo vrátiť.'); setUndoConfirm(false); return; }
-      setScores(previous.scores); setLegs(previous.legs); setCurrentPlayer(previous.currentPlayer);
+      setScores(previous.scores); setLegs(previous.legs); setSets(previous.sets || [0, 0]); setCurrentPlayer(previous.currentPlayer);
       setDartsUsed(previous.dartsUsed); setHistory(previous.history); historyRef.current = previous.history;
       setBullHistory(previous.bullHistory); setBullOffPhase(previous.bullOffPhase);
       setMatchCompleted(previous.matchCompleted); setPendingCheckout(previous.pendingCheckout);
       setCheckoutDart(previous.checkoutDart); setMessage('Posledný krok bol vrátený.');
-      setVisitInput(''); setDoubleOut(false); setDartsThisVisit(3); setUndoConfirm(false);
+      setVisitInput(''); setDoubleOut(false); setBullOut(false); setDartsThisVisit(3); setUndoConfirm(false);
       finishingRef.current = false;
       return;
     }
@@ -722,6 +759,7 @@ export default function LiveScore({
 
       setVisitInput('');
       setDoubleOut(false);
+      setBullOut(false);
       setDartsThisVisit(3);
       setMatchCompleted(false);
       finishingRef.current = false;
@@ -998,7 +1036,7 @@ export default function LiveScore({
             </div>
 
             <div style={{ ...styles.small, marginTop: 6 }}>
-              KOLÁ: {Math.ceil(dartsUsed[i] / 3)} / 15 · ŠÍPKY: {dartsUsed[i]} / {MAX_DARTS}
+              KOLÁ: {Math.ceil(dartsUsed[i] / 3)} / {Math.round(maxDarts / 3)} · ŠÍPKY: {dartsUsed[i]} / {maxDarts}
             </div>
 
             <div
@@ -1013,7 +1051,7 @@ export default function LiveScore({
               <div
                 style={{
                   height: '100%',
-                  width: `${Math.min(100, (dartsUsed[i] / MAX_DARTS) * 100)}%`,
+                  width: `${Math.min(100, (dartsUsed[i] / maxDarts) * 100)}%`,
                   background: '#e6b84b',
                 }}
               />
@@ -1025,7 +1063,7 @@ export default function LiveScore({
               </div>
             )}
 
-            {dartsUsed[i] >= MAX_DARTS && !matchCompleted && (
+            {dartsUsed[i] >= maxDarts && !matchCompleted && (
               <div style={{ color: '#f3cc70', marginTop: 8, fontWeight: 800 }}>
                 LIMIT VYČERPANÝ
               </div>
@@ -1036,12 +1074,13 @@ export default function LiveScore({
 
       <div style={styles.center}>
         <div>
-          <div style={styles.small}>LEGY</div>
-          <div style={styles.legScore}>{legs[0]} : {legs[1]}</div>
+          <div style={styles.small}>{setsEnabled ? 'SETY' : 'LEGY'}</div>
+          <div style={styles.legScore}>{setsEnabled ? `${sets[0]} : ${sets[1]}` : `${legs[0]} : ${legs[1]}`}</div>
+          {setsEnabled && <div style={styles.small}>LEGY V SETE: {legs[0]} : {legs[1]} / {legsPerSet}</div>}
         </div>
         <div>
           <div style={styles.small}>HRA</div>
-          <div style={{ fontSize: 22, fontWeight: 900 }}>501 · DOUBLE OUT / BULL ROZSTREL</div>
+          <div style={{ fontSize: 22, fontWeight: 900 }}>{gameStartScore} · {checkoutMode === 'double' ? 'DOUBLE OUT' : checkoutMode === 'bull' ? 'BULL OUT' : 'STRAIGHT OUT'}</div>
         </div>
         <div>
           <div style={styles.small}>AKTUÁLNY STAV</div>
@@ -1071,10 +1110,10 @@ export default function LiveScore({
             letterSpacing: 1,
           }}
         >
-          HRA NA {legsToWin} VÍŤAZNÝCH LEGOV
+          {setsEnabled ? `HRA NA ${setsToWin} VÍŤAZNÝCH SETOV` : `HRA NA ${legsToWin} VÍŤAZNÝCH LEGOV`}
         </div>
         <div style={{ ...styles.small, marginTop: 4 }}>
-          Víťaz zápasu musí získať {legsToWin} legov.
+          {setsEnabled ? `Každý set sa hrá na ${legsPerSet} legov.` : `Víťaz zápasu musí získať ${legsToWin} legov.`}
         </div>
       </section>
 
@@ -1230,22 +1269,15 @@ export default function LiveScore({
               marginTop: 10,
             }}
           >
-            <label
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 7,
-                fontSize: 13,
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={doubleOut}
-                onChange={(e) => setDoubleOut(e.target.checked)}
-                disabled={disabled || !!bullOffPhase}
-              />
+            {checkoutMode === 'double' && <label style={{display:'flex',alignItems:'center',gap:7,fontSize:13}}>
+              <input type="checkbox" checked={doubleOut} onChange={(e) => setDoubleOut(e.target.checked)} disabled={disabled || !!bullOffPhase}/>
               Posledná šípka bola Double
-            </label>
+            </label>}
+            {checkoutMode === 'bull' && <label style={{display:'flex',alignItems:'center',gap:7,fontSize:13}}>
+              <input type="checkbox" checked={bullOut} onChange={(e) => setBullOut(e.target.checked)} disabled={disabled || !!bullOffPhase}/>
+              Posledná šípka bola Bull
+            </label>}
+            {checkoutMode === 'straight' && <span style={styles.small}>Zatváranie: Straight Out</span>}
 
             <label
               style={{
