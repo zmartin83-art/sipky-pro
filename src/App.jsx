@@ -13,7 +13,7 @@ import {
   LayoutDashboard, Users, Trophy, Target, BarChart3, Settings,
   LogOut, Plus, Search, CalendarDays, MapPin, Pencil,
   X, Menu, Shield, UserRound, CheckCircle2, Copy, ExternalLink,
-  UserPlus, UserMinus, Clock, Check
+  UserPlus, UserMinus, Clock, Check, Building2
 } from 'lucide-react';
 
 
@@ -73,6 +73,7 @@ const NAV = [
   ['Tréningy', Target],
   ['Kalendár', CalendarDays],
   ['Štatistiky', BarChart3],
+  ['Kluby', Building2],
   ['Členovia klubu', Shield],
   ['Nastavenia', Settings],
 ];
@@ -106,6 +107,8 @@ function App() {
 
   const [page, setPage] = useState('Prehľad');
   const [club, setClub] = useState(null);
+  const [platformClubs, setPlatformClubs] = useState([]);
+  const [clubsLoading, setClubsLoading] = useState(false);
   const [role, setRole] = useState('viewer');
   const [players, setPlayers] = useState([]);
   const [tournaments, setTournaments] = useState([]);
@@ -282,6 +285,23 @@ function App() {
       setMembershipRequests([]);
     }
     setLoading(false);
+  }
+
+  async function loadPlatformClubs() {
+    setClubsLoading(true);
+    const { data, error } = await supabase
+      .from('clubs')
+      .select('id, name')
+      .order('name', { ascending: true });
+    if (error) {
+      setMessage('Zoznam klubov sa nepodarilo načítať: ' + error.message);
+      setPlatformClubs(club ? [{ id: club.id, name: club.name }] : []);
+    } else {
+      const rows = data || [];
+      if (club && !rows.some(item => item.id === club.id)) rows.unshift({ id: club.id, name: club.name });
+      setPlatformClubs(rows);
+    }
+    setClubsLoading(false);
   }
 
   async function loadClubMembershipRequests(clubId = club?.id) {
@@ -2112,6 +2132,7 @@ function App() {
                 setPage(label);
                 setMobileMenu(false);
                 setSearch('');
+                if (label === 'Kluby') loadPlatformClubs();
               }}
             >
               <Icon size={19} />
@@ -2799,7 +2820,7 @@ function App() {
                     player1={players.find(p => p.id === matchPlayer1)?.name || 'Hráč 1'}
                     player2={players.find(p => p.id === matchPlayer2)?.name || 'Hráč 2'}
                     onFinish={async result => {
-                      setMessage(`Výsledok zápasu: ${result.legs[0]} : ${result.legs[1]}.${result.checkout?.label ? ` ${result.checkout.label}.` : ''}`);
+                      setMessage(`Výsledok zápasu: ${result.legs[0]} : ${result.legs[1]}.`);
                       setMatchStarted(false);
                       setPage(managingTournamentId ? 'Turnaje' : 'Zápasy');
 
@@ -2869,6 +2890,53 @@ function App() {
 
           {page === 'Štatistiky' && (
             <Statistics clubId={club?.id} players={players} role={role} />
+          )}
+
+          {page === 'Kluby' && (
+            <div>
+              <div className="sp-page-title">
+                <div>
+                  <span className="sp-kicker">ŠÍPKY PRO / ORGANIZÁCIE</span>
+                  <h1>Kluby a družstvá</h1>
+                  <p>Prehľad klubov dostupných podľa tvojich aktuálnych prístupových oprávnení.</p>
+                </div>
+                <button className="sp-outline" onClick={loadPlatformClubs} disabled={clubsLoading}>
+                  {clubsLoading ? 'Načítavam…' : 'Obnoviť zoznam'}
+                </button>
+              </div>
+              {message && <div className="sp-notice">{message}</div>}
+              <div className="sp-overview-grid">
+                <div className="sp-panel">
+                  <span className="sp-kicker">AKTUÁLNA ORGANIZÁCIA</span>
+                  <h2>{club?.name || 'Bez aktívneho klubu'}</h2>
+                  <p>{club ? 'Tento klub máš momentálne priradený k svojmu účtu.' : 'K účtu momentálne nie je priradené aktívne členstvo.'}</p>
+                </div>
+                <div className="sp-panel">
+                  <span className="sp-kicker">DOSTUPNÉ ZÁZNAMY</span>
+                  <h2>{platformClubs.length}</h2>
+                  <p>Počet klubov, ktoré sa podarilo načítať.</p>
+                </div>
+              </div>
+              <div className="sp-panel" style={{marginTop:22}}>
+                <div className="sp-page-title"><div><h2>Zoznam klubov</h2><p>Zobrazené sú iba záznamy, ku ktorým databáza povoľuje prístup.</p></div></div>
+                {clubsLoading ? <p className="sp-empty">Načítavam kluby…</p> : platformClubs.length ? (
+                  <div className="sp-list">
+                    {platformClubs.map(item => (
+                      <div className="sp-list-row" key={item.id}>
+                        <div><strong>{item.name || 'Klub bez názvu'}</strong><small>{item.id === club?.id ? 'Tvoj aktuálny klub' : 'Dostupný klub'}</small></div>
+                        {item.id === club?.id && <span className="sp-registered-badge">Aktuálny</span>}
+                      </div>
+                    ))}
+                  </div>
+                ) : <p className="sp-empty">Zatiaľ sa nepodarilo načítať žiadne dostupné kluby.</p>}
+              </div>
+              <div className="sp-panel" style={{marginTop:22}}>
+                <span className="sp-kicker">SPRÁVA ČLENOV</span>
+                <h2>Členstvo v klube</h2>
+                <p>Pridávanie a správa hráčov v aktuálnom klube je v samostatnej sekcii Členovia klubu.</p>
+                <button className="sp-primary" onClick={() => setPage('Členovia klubu')}>Otvoriť členov klubu</button>
+              </div>
+            </div>
           )}
 
           {page === 'Členovia klubu' && (
