@@ -67,7 +67,7 @@ export default function Members({ supabase, club, role, userId }) {
     setLoading(true);
     try {
       const [m, p] = await Promise.all([
-        supabase.from('club_members').select('id,user_id,role').eq('club_id', club.id).order('role'),
+        supabase.from('club_members').select('id,user_id,role').eq('club_id', club.id).is('left_at', null).order('role'),
         supabase.from('players').select('id,name,nickname,auth_user_id,user_id,club_id,active').eq('club_id', club.id).order('name'),
       ]);
       if (m.error) throw m.error;
