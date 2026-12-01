@@ -765,21 +765,30 @@ function GuestFreePlay({ onClose }) {
   const removeName = index => setNames(old => old.filter((_, i) => i !== index));
 
   const start = () => {
-    const clean = names.map(n => n.trim()).filter(Boolean);
-    if (clean.length < 2) { setNotice('Pre túto hru zadaj aspoň dvoch hráčov.'); return; }
-    if (mode !== 'Cricket') {
-      if (clean.length !== 2) { setNotice('Režimy 301/501/701 podporujú zatiaľ presne dvoch hráčov. Odstráň ďalších hráčov.'); return; }
-      setNotice('');
-      setLiveScoreStarted(true);
+    const clean = names.map(n => n.trim()).filter(Boolean).slice(0, 8);
+    if (clean.length < 2) {
+      setNotice('Pre voľnú hru zadaj aspoň dvoch hráčov.');
       return;
     }
+    // Tabletová voľná hra používa lokálny zapisovač pre všetky režimy,
+    // aby mohlo hrať 2 až 8 hráčov bez obmedzenia na dvojicu LiveScore.
     setPlayers(clean.map((name, i) => ({
-      id: `${Date.now()}-${i}`, name, active: true,
+      id: `${Date.now()}-${i}`,
+      name,
+      active: true,
       score: STARTS[mode] || 0,
       marks: Object.fromEntries(CRICKET_TARGETS.map(t => [t, 0])),
       points: 0,
     })));
-    setTurn(0); setHistory([]); setWinner(null); setEntry(''); setCricketEntry(''); setNotice(''); setSetup(false);
+    setTurn(0);
+    setHistory([]);
+    setWinner(null);
+    setEntry('');
+    setCricketEntry('');
+    setCheckoutType('single');
+    setNotice('');
+    setConfirmEnd(false);
+    setSetup(false);
   };
 
   const nextActive = (list, from) => {
