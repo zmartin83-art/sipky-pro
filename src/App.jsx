@@ -1463,8 +1463,8 @@ function App() {
       !['completed', 'finished'].includes(String(m.status || '').toLowerCase()) || !m.winner_id
     );
     if (unfinished.length) {
-      setMessage(`Play
-      off zatiaľ nemožno vytvoriť. Zostáva dohrať alebo potvrdiť ${unfinished.length} skupinových zápasov.`);
+      setMessage(`Playoff zatiaľ nemožno vytvoriť. Zostáva dohrať alebo potvrdiť ${unfinished.length} skupin
+      ových zápasov.`);
       return;
     }
     const standings = tournamentGroups.map(group => ({ group, rows: calculateGroupStandings(tournament, group) }));
@@ -2516,9 +2516,9 @@ function App() {
                             const table = calculateGroupStandings(managedTournament, group);
                             const groupMatches = tournamentMatches.filter(m => m.group_id === group.id);
                             return (
-                              <di
-                                v className="sp-group-block" key={group.id}>
-                                <div className="sp-group-title"><h3>{group.name}</h3><span>{groupMatches.length} zápasov</span></div>
+                              <div className="sp-group-block" key={group.id}>
+                                <div className="sp-group-title"><h3>{group.name}</h3><sp
+                                                                                       an>{groupMatches.length} zápasov</span></div>
                                 <div className="sp-table-wrap"><table className="sp-standings-table">
                                   <thead><tr><th>#</th><th>Hráč</th><th>Z</th><th>V</th><th>P</th><th>Legy</th><th>Body</th></tr></thead>
                                   <tbody>{table.map((row, index) => <tr key={row.playerId} className={index < Number(qualifiersPerGroup) ? 'qualifies' : ''}>
@@ -2905,11 +2905,16 @@ function App() {
                 <div>
                   <span className="sp-kicker">ŠÍPKY PRO / ORGANIZÁCIE</span>
                   <h1>Kluby a družstvá</h1>
-                  <p>Prehľad klubov dostupných podľa tvojich aktuálnych prístupových oprávnení.</p>
+                  <p>Prehľad klubov, zakladanie nových družstiev a občianskych združení.</p>
                 </div>
-                <button className="sp-outline" onClick={loadPlatformClubs} disabled={clubsLoading}>
-                  {clubsLoading ? 'Načítavam…' : 'Obnoviť zoznam'}
-                </button>
+                <div style={{display:'flex',gap:10,flexWrap:'wrap'}}>
+                  <button className="sp-primary" type="button" onClick={() => document.getElementById('new-club-request')?.scrollIntoView({behavior:'smooth',block:'start'})}>
+                    + Založiť klub
+                  </button>
+                  <button className="sp-outline" onClick={() => { loadPlatformClubs(); loadClubCreationData(standalonePlayer?.id); }} disabled={clubsLoading}>
+                    {clubsLoading ? 'Načítavam…' : 'Obnoviť zoznam'}
+                  </button>
+                </div>
               </div>
               {message && <div className="sp-notice">{message}</div>}
               <div className="sp-overview-grid">
@@ -2937,7 +2942,7 @@ function App() {
                   </div>
                 ) : <p className="sp-empty">Zatiaľ sa nepodarilo načítať žiadne dostupné kluby.</p>}
               </div>
-              <div className="sp-panel" style={{marginTop:22}}>
+              <div id="new-club-request" className="sp-panel" style={{marginTop:22,scrollMarginTop:24}}>
                 <span className="sp-kicker">NOVÁ ORGANIZÁCIA</span>
                 <h2>Založiť klub alebo družstvo</h2>
                 <p>Vyplň názov, vyber typ organizácie a pozvi najmenej päť hráčov bez aktívneho členstva v inom klube. Každý pozvaný hráč musí členstvo osobne potvrdiť. Po potvrdení môžeš žiadosť odoslať asociácii na schválenie.</p>
@@ -3801,3 +3806,4 @@ function App() {
 export default App;
 
 
+2
