@@ -1463,8 +1463,7 @@ function App() {
       !['completed', 'finished'].includes(String(m.status || '').toLowerCase()) || !m.winner_id
     );
     if (unfinished.length) {
-      setMessage(`Playoff zatiaľ nemožno vytvoriť. Zostáva dohrať alebo potvrdiť ${unfinished.length} skupin
-      ových zápasov.`);
+      setMessage(`Playoff zatiaľ nemožno vytvoriť. Zostáva dohrať alebo potvrdiť ${unfinished.length} skupinových zápasov.`);
       return;
     }
     const standings = tournamentGroups.map(group => ({ group, rows: calculateGroupStandings(tournament, group) }));
@@ -2517,8 +2516,7 @@ function App() {
                             const groupMatches = tournamentMatches.filter(m => m.group_id === group.id);
                             return (
                               <div className="sp-group-block" key={group.id}>
-                                <div className="sp-group-title"><h3>{group.name}</h3><sp
-                                                                                       an>{groupMatches.length} zápasov</span></div>
+                                <div className="sp-group-title"><h3>{group.name}</h3><span>{groupMatches.length} zápasov</span></div>
                                 <div className="sp-table-wrap"><table className="sp-standings-table">
                                   <thead><tr><th>#</th><th>Hráč</th><th>Z</th><th>V</th><th>P</th><th>Legy</th><th>Body</th></tr></thead>
                                   <tbody>{table.map((row, index) => <tr key={row.playerId} className={index < Number(qualifiersPerGroup) ? 'qualifies' : ''}>
@@ -3806,4 +3804,3 @@ function App() {
 export default App;
 
 
-2
