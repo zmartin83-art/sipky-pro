@@ -8,6 +8,7 @@ export default function PublicTournament({ token }) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [updatedAt, setUpdatedAt] = useState(null);
+  const [selectedMatchId, setSelectedMatchId] = useState(null);
 
   const load = useCallback(async (silent = false) => {
     if (!token) return;
@@ -87,6 +88,7 @@ export default function PublicTournament({ token }) {
   }), [data]);
 
   const matches = data?.matches || [];
+  const selectedMatch = matches.find(m => String(m.id) === String(selectedMatchId)) || null;
   const isForfeit = m => m?.is_forfeit === true || m?.is_forfeit === 'true';
   const winnerName = m =>
     m?.winner_name ||
@@ -171,7 +173,15 @@ export default function PublicTournament({ token }) {
             <h2><Radio size={19} /> Práve sa hrá</h2>
             <div className="pt-match-grid">
               {live.map(m => (
-                <article className="pt-match pt-match-live" key={m.id}>
+                <article
+                  className="pt-match pt-match-live pt-clickable"
+                  key={m.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setSelectedMatchId(m.id)}
+                  onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedMatchId(m.id); } }}
+                  aria-label={`Otvoriť detail zápasu ${m.player1_name || 'hráč 1'} proti ${m.player2_name || 'hráč 2'}`}
+                >
                   <div className="pt-match-top">
                     <span>TERČ {m.board_number || '–'}</span>
                     <b>LIVE</b>
@@ -241,7 +251,14 @@ export default function PublicTournament({ token }) {
                     .filter(m => !m.group_id && Number(m.round_number) === n)
                     .sort((a, b) => Number(a.match_number) - Number(b.match_number))
                     .map(m => (
-                      <article className="pt-bracket-match" key={m.id}>
+                      <article
+                        className="pt-bracket-match pt-clickable"
+                        key={m.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setSelectedMatchId(m.id)}
+                        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedMatchId(m.id); } }}
+                      >
                         <div className={m.winner_id === m.player1_id ? 'winner' : ''}>
                           {m.player1_name || playerNames[m.player1_id] || 'Čaká na postup'}
                           <b>{m.score1 ?? 0}</b>
@@ -277,7 +294,14 @@ export default function PublicTournament({ token }) {
                 Number(a.match_number || 0) - Number(b.match_number || 0)
               )
               .map(m => (
-                <div className="pt-schedule-row" key={m.id}>
+                <div
+                  className="pt-schedule-row pt-clickable"
+                  key={m.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setSelectedMatchId(m.id)}
+                  onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedMatchId(m.id); } }}
+                >
                   <span className="pt-board">{m.board_number ? `Terč ${m.board_number}` : 'Bez terča'}</span>
                   <div>
                     <b>{m.player1_name || playerNames[m.player1_id] || 'Čaká na hráča'}</b>
@@ -301,6 +325,47 @@ export default function PublicTournament({ token }) {
             {!matches.length && <p className="pt-empty">Zápasy zatiaľ neboli vytvorené.</p>}
           </div>
         </section>
+
+        {selectedMatch && (
+          <div className="pt-modal-backdrop" onClick={() => setSelectedMatchId(null)}>
+            <section
+              className="pt-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Detail zápasu"
+              onClick={e => e.stopPropagation()}
+            >
+              <div className="pt-modal-head">
+                <div>
+                  <span className="pt-kicker">DETAIL ZÁPASU</span>
+                  <h2>{selectedMatch.player1_name || playerNames[selectedMatch.player1_id] || 'Hráč 1'} vs {selectedMatch.player2_name || playerNames[selectedMatch.player2_id] || 'Hráč 2'}</h2>
+                </div>
+                <button className="pt-modal-close" onClick={() => setSelectedMatchId(null)} aria-label="Zavrieť detail">×</button>
+              </div>
+              <div className="pt-modal-board">
+                <div>
+                  <small>{selectedMatch.player1_name || playerNames[selectedMatch.player1_id] || 'Hráč 1'}</small>
+                  <strong>{selectedMatch.live_remaining1 ?? selectedMatch.score1 ?? '–'}</strong>
+                  <span>ZOSTÁVAJÚCE BODY</span>
+                </div>
+                <div>
+                  <small>{selectedMatch.player2_name || playerNames[selectedMatch.player2_id] || 'Hráč 2'}</small>
+                  <strong>{selectedMatch.live_remaining2 ?? selectedMatch.score2 ?? '–'}</strong>
+                  <span>ZOSTÁVAJÚCE BODY</span>
+                </div>
+              </div>
+              <div className="pt-modal-info">
+                <div><small>LEGY</small><b>{selectedMatch.live_legs1 ?? selectedMatch.score1 ?? 0} : {selectedMatch.live_legs2 ?? selectedMatch.score2 ?? 0}</b></div>
+                <div><small>TERČ</small><b>{selectedMatch.board_number || '–'}</b></div>
+                <div><small>STAV</small><b>{selectedMatch.live_status === 'playing' || ['ongoing', 'playing'].includes(String(selectedMatch.status || '').toLowerCase()) ? 'PREBIEHA' : ['completed', 'finished'].includes(String(selectedMatch.status || '').toLowerCase()) ? 'UKONČENÝ' : 'NAPLÁNOVANÝ'}</b></div>
+              </div>
+              <p className="pt-modal-note">
+                Tento detail sa obnovuje spolu s turnajovým centrom každých 5 sekúnd.
+                Verejný turnajový prehľad neposkytuje históriu jednotlivých návštev; tá zostáva dostupná v samostatnom verejnom detaile zápasu.
+              </p>
+            </section>
+          </div>
+        )}
 
         <footer className="pt-footer">
           Automaticky aktualizované každých 5 sekúnd · {updatedAt ? `Posledná aktualizácia ${updatedAt.toLocaleTimeString('sk-SK')}` : ''}
@@ -364,6 +429,24 @@ export default function PublicTournament({ token }) {
         .pt-empty,.pt-state{color:#94a3b8;text-align:center;padding:28px}
         .pt-state{min-height:100vh;display:flex;flex-direction:column;justify-content:center;align-items:center}
         .pt-footer{text-align:center;color:#64748b;font-size:10px;line-height:1.8;margin-top:34px}
+        .pt-clickable{cursor:pointer;transition:border-color .15s,transform .15s}
+        .pt-clickable:hover,.pt-clickable:focus-visible{border-color:#a78bfa;outline:2px solid #a78bfa55;outline-offset:2px}
+        .pt-modal-backdrop{position:fixed;inset:0;z-index:20;background:#020617dd;display:flex;align-items:center;justify-content:center;padding:16px}
+        .pt-modal{width:min(680px,100%);max-height:90vh;overflow:auto;background:#111e31;border:1px solid #475569;border-radius:20px;padding:22px;box-shadow:0 24px 80px #0009}
+        .pt-modal-head{display:flex;justify-content:space-between;align-items:flex-start;gap:14px}
+        .pt-modal-head h2{font-size:clamp(18px,4vw,25px);margin:8px 0 18px}
+        .pt-modal-close{border:1px solid #475569;background:#1e293b;color:#fff;border-radius:10px;width:40px;height:40px;font-size:26px;cursor:pointer}
+        .pt-modal-board{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+        .pt-modal-board>div{background:#0b1526;border:1px solid #334155;border-radius:14px;padding:16px;text-align:center;min-width:0}
+        .pt-modal-board small,.pt-modal-board strong,.pt-modal-board span{display:block;overflow-wrap:anywhere}
+        .pt-modal-board small{font-weight:800;font-size:14px}
+        .pt-modal-board strong{font-size:clamp(48px,12vw,76px);line-height:1.2;color:#c4b5fd;font-variant-numeric:tabular-nums}
+        .pt-modal-board span,.pt-modal-info small{font-size:9px;letter-spacing:.1em;color:#94a3b8}
+        .pt-modal-info{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:12px}
+        .pt-modal-info>div{padding:13px;background:#0b1526;border-radius:12px;text-align:center}
+        .pt-modal-info small,.pt-modal-info b{display:block}
+        .pt-modal-info b{margin-top:5px;color:#c4b5fd;font-size:17px}
+        .pt-modal-note{color:#94a3b8;font-size:11px;line-height:1.6;margin:16px 2px 0}
         @media(max-width:620px){
           .pt-main{padding:16px 12px 40px}
           .pt-hero{padding:20px}
