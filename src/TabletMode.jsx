@@ -828,8 +828,13 @@ function GuestFreePlay({ onClose }) {
     if (!Number.isInteger(score) || score < 0 || score > 180) { setNotice('Zadaj skóre od 0 do 180.'); return; }
     const before = current.score;
     const after = before - score;
-    const checkoutAllowed = outRule === 'single_out' || (outRule === 'double_out' && checkoutType === 'double') || (outRule === 'master_out' && ['double', 'triple'].includes(checkoutType));
-    const bust = after < 0 || after === 1 || (after === 0 && outRule !== 'single_out' && !checkoutAllowed);
+    // Hodnoty z výberu režimu sú 'double', 'bull' a 'straight'.
+    // Pri Double Out musí posledná šípka zasiahnuť double.
+    const checkoutAllowed =
+      outRule === 'straight' ||
+      (outRule === 'double' && checkoutType === 'double') ||
+      (outRule === 'bull' && checkoutType === 'double');
+    const bust = after < 0 || after === 1 || (after === 0 && !checkoutAllowed);
     if (after === 0 && !bust) {
       const updated = players.map(p => p.id === current.id ? { ...p, score: 0, active: false } : p);
       finishTurn(updated, `${current.name}: ${score} – víťaz`, current);
