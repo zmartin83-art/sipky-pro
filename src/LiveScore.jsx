@@ -27,6 +27,8 @@ export default function LiveScore({
   const [undoConfirm, setUndoConfirm] = useState(false);
   const [finished, setFinished] = useState(false);
   const [matchCompleted, setMatchCompleted] = useState(false);
+  const [pendingCheckout, setPendingCheckout] = useState(null);
+  const [checkoutDart, setCheckoutDart] = useState(null);
 
   const mountedRef = useRef(false);
   const finishingRef = useRef(false);
@@ -405,6 +407,11 @@ export default function LiveScore({
         setMatchCompleted(true);
         setMessage(`${activeName} vyhráva zápas!`);
 
+        if (checkout) {
+          setPendingCheckout({ player: currentPlayer, dartsThrown: darts, matchFinished: true, result: data });
+          return;
+        }
+
         finishCallback({
           legs: [
             Number(getValue(data, 'legs1', 'live_legs1') ?? legs[0]),
@@ -438,6 +445,8 @@ export default function LiveScore({
           'Obaja hráči vyčerpali 45 šípok. Rozhodne záverečný rozstrel na bull.'
         );
       } else if (checkout) {
+        setPendingCheckout({ player: currentPlayer, dartsThrown: darts, matchFinished: false, result: data });
+        setCheckoutDart(null);
         setMessage(`${activeName} vyhráva leg!`);
       } else if (bust) {
         setMessage('BUST – skóre sa vracia späť.');
@@ -451,6 +460,56 @@ export default function LiveScore({
       );
     } finally {
       if (mountedRef.current) setSaving(false);
+    }
+  }
+
+  function confirmCheckoutDart() {
+    if (!pendingCheckout || !checkoutDart) return;
+
+    const checkoutRecord = {
+      player: pendingCheckout.player,
+      playerName: names[pendingCheckout.player],
+      dart: checkoutDart,
+      label: `Zavreté ${checkoutDart}. šípkou`,
+      matchFinished: pendingCheckout.matchFinished,
+    };
+
+    setHistory((old) => {
+      const next = [...old];
+      for (let i = next.length - 1; i >= 0; i -= 1) {
+        if (next[i].player === pendingCheckout.player && next[i].checkout) {
+          next[i] = { ...next[i], checkoutDart, checkoutLabel: checkoutRecord.label };
+          break;
+        }
+      }
+      historyRef.current = next;
+      return next;
+    });
+
+    const finishedNow = pendingCheckout.matchFinished;
+    const resultData = pendingCheckout.result;
+    setPendingCheckout(null);
+    setCheckoutDart(null);
+
+    if (finishedNow) {
+      finishCallback({
+        legs: [
+          Number(getValue(resultData, 'legs1', 'live_legs1') ?? legs[0]),
+          Number(getValue(resultData, 'legs2', 'live_legs2') ?? legs[1]),
+        ],
+        history: historyRef.current,
+        scores: [
+          Number(getValue(resultData, 'remaining1', 'live_remaining1') ?? scores[0]),
+          Number(getValue(resultData, 'remaining2', 'live_remaining2') ?? scores[1]),
+        ],
+        darts: [
+          Number(getValue(resultData, 'darts1', 'live_darts1') ?? dartsUsed[0]),
+          Number(getValue(resultData, 'darts2', 'live_darts2') ?? dartsUsed[1]),
+        ],
+        checkout: checkoutRecord,
+        saved: true,
+        databaseResult: resultData,
+      });
     }
   }
 
@@ -1140,7 +1199,7 @@ export default function LiveScore({
               <div key={`${index}-${item.leg || 0}`} style={styles.row}>
                 <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
                   {item.name}
-                  {item.bust ? ' · BUST' : item.checkout ? ' · CHECKOUT' : ''}
+                  {item.bust ? ' · BUST' : item.checkout ? ` · CHECKOUT${item.checkoutLabel ? ` · ${item.checkoutLabel}` : ''}` : ''}
                 </span>
                 <strong>
                   {item.entered}
@@ -1290,6 +1349,56 @@ export default function LiveScore({
                 ÁNO, UKONČIŤ BEZ VÝSLEDKU
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {pendingCheckout && (
+        <div style={styles.overlay}>
+          <div style={{ ...styles.panel, width: 'min(460px, 100%)', textAlign: 'center' }}>
+            <div style={{ color: '#e6b84b', fontSize: 24, fontWeight: 900 }}>
+              LEG ZAVRETÝ!
+            </div>
+            <div style={{ margin: '10px 0 5px', fontSize: 19, fontWeight: 800 }}>
+              {names[pendingCheckout.player]} – ktorou šípkou zavrel?
+            </div>
+            <div style={{ color: '#b9c7d8', marginBottom: 16 }}>
+              Vyber šípku, ktorou hráč dosiahol checkout.
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+              {[1, 2, 3].map((dart) => (
+                <button
+                  key={dart}
+                  type="button"
+                  disabled={dart > pendingCheckout.dartsThrown}
+                  onClick={() => setCheckoutDart(dart)}
+                  style={{
+                    ...styles.key,
+                    minHeight: 76,
+                    fontSize: 28,
+                    fontWeight: 900,
+                    background: checkoutDart === dart ? '#e6b84b' : '#1b3452',
+                    color: checkoutDart === dart ? '#101827' : '#fff',
+                    border: checkoutDart === dart ? '2px solid #fff' : '1px solid #52647d',
+                    opacity: dart > pendingCheckout.dartsThrown ? 0.35 : 1,
+                  }}
+                >
+                  {dart}
+                  <span style={{ display: 'block', fontSize: 11, fontWeight: 600 }}>ŠÍPKA</span>
+                </button>
+              ))}
+            </div>
+            <div style={{ margin: '14px 0', color: '#e6b84b', fontWeight: 800, minHeight: 22 }}>
+              {checkoutDart ? `Zavreté ${checkoutDart}. šípkou` : 'Vyber 1., 2. alebo 3. šípku'}
+            </div>
+            <button
+              type="button"
+              style={{ ...styles.key, ...styles.gold, width: '100%', opacity: checkoutDart ? 1 : 0.5 }}
+              disabled={!checkoutDart}
+              onClick={confirmCheckoutDart}
+            >
+              POTVRDIŤ ZAVRETIE
+            </button>
           </div>
         </div>
       )}
