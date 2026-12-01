@@ -104,6 +104,10 @@ export default function PublicTournament({ token }) {
   const isLive = m =>
     ['ongoing', 'playing'].includes(String(m.status || '').toLowerCase()) ||
     String(m.live_status || '').toLowerCase() === 'playing';
+  const scoreDisplay1 = m => isLive(m) ? (m.live_remaining1 ?? m.score1 ?? '–') : (m.score1 ?? '–');
+  const scoreDisplay2 = m => isLive(m) ? (m.live_remaining2 ?? m.score2 ?? '–') : (m.score2 ?? '–');
+  const legsDisplay1 = m => isLive(m) ? (m.live_legs1 ?? 0) : (m.score1 ?? 0);
+  const legsDisplay2 = m => isLive(m) ? (m.live_legs2 ?? 0) : (m.score2 ?? 0);
   const completed = matches.filter(isCompleted);
   const live = matches.filter(isLive);
   const waiting = matches.filter(m => !isCompleted(m) && !isLive(m));
@@ -258,7 +262,7 @@ export default function PublicTournament({ token }) {
                       </div>
                       <div className="pt-board-match-bottom">
                         <span>{board.status === 'live' ? 'Práve sa hrá' : 'Čaká na spustenie'}</span>
-                        <strong>{board.match.score1 ?? '–'} : {board.match.score2 ?? '–'}</strong>
+                        <strong>{isLive(board.match) ? `Body ${scoreDisplay1(board.match)} : ${scoreDisplay2(board.match)} · Legy ${legsDisplay1(board.match)} : ${legsDisplay2(board.match)}` : `${scoreDisplay1(board.match)} : ${scoreDisplay2(board.match)}`}</strong>
                       </div>
                       {board.assignedCount > 1 && (
                         <small className="pt-board-conflict">Pozor: na tento terč je pridelených {board.assignedCount} neukončených zápasov.</small>
@@ -436,7 +440,7 @@ export default function PublicTournament({ token }) {
                     <small>vs</small>
                     <b>{m.player2_name || playerNames[m.player2_id] || 'Čaká na hráča'}</b>
                   </div>
-                  <strong>{m.score1 ?? '–'} : {m.score2 ?? '–'}</strong>
+                  <strong>{`${scoreDisplay1(m)} : ${scoreDisplay2(m)}`}</strong>
                   <span className="pt-status" title={isForfeit(m) && m.forfeit_reason ? `Dôvod: ${m.forfeit_reason}` : undefined}>
                     {isForfeit(m)
                       ? `KONTUMÁCIA · Víťaz: ${winnerName(m)}`
@@ -476,17 +480,17 @@ export default function PublicTournament({ token }) {
               <div className="pt-modal-board">
                 <div>
                   <small>{selectedMatch.player1_name || playerNames[selectedMatch.player1_id] || 'Hráč 1'}</small>
-                  <strong>{selectedMatch.live_remaining1 ?? selectedMatch.score1 ?? '–'}</strong>
-                  <span>ZOSTÁVAJÚCE BODY</span>
+                  <strong>{scoreDisplay1(selectedMatch)}</strong>
+                  <span>{isLive(selectedMatch) ? 'ZOSTÁVAJÚCE BODY' : 'VÝSLEDOK'}</span>
                 </div>
                 <div>
                   <small>{selectedMatch.player2_name || playerNames[selectedMatch.player2_id] || 'Hráč 2'}</small>
-                  <strong>{selectedMatch.live_remaining2 ?? selectedMatch.score2 ?? '–'}</strong>
-                  <span>ZOSTÁVAJÚCE BODY</span>
+                  <strong>{scoreDisplay2(selectedMatch)}</strong>
+                  <span>{isLive(selectedMatch) ? 'ZOSTÁVAJÚCE BODY' : 'VÝSLEDOK'}</span>
                 </div>
               </div>
               <div className="pt-modal-info">
-                <div><small>LEGY</small><b>{selectedMatch.live_legs1 ?? selectedMatch.score1 ?? 0} : {selectedMatch.live_legs2 ?? selectedMatch.score2 ?? 0}</b></div>
+                <div><small>LEGY</small><b>{legsDisplay1(selectedMatch)} : {legsDisplay2(selectedMatch)}</b></div>
                 <div><small>TERČ</small><b>{selectedMatch.board_number || '–'}</b></div>
                 <div><small>STAV</small><b>{selectedMatch.live_status === 'playing' || ['ongoing', 'playing'].includes(String(selectedMatch.status || '').toLowerCase()) ? 'PREBIEHA' : ['completed', 'finished'].includes(String(selectedMatch.status || '').toLowerCase()) ? 'UKONČENÝ' : 'NAPLÁNOVANÝ'}</b></div>
               </div>
