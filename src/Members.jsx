@@ -7,12 +7,12 @@ import {
 const ROLE_LABELS = {
   admin: 'Administrátor',
   organizer: 'Organizátor',
-  scorer: 'Zapisovateľ',
+  player: 'Hráč',
   viewer: 'Divák',
 };
 const ROLE_OPTIONS = [
   { value: 'organizer', label: 'Organizátor' },
-  { value: 'scorer', label: 'Zapisovateľ' },
+  { value: 'player', label: 'Hráč' },
   { value: 'viewer', label: 'Divák' },
 ];
 const TRANSFER_STATUS = {
@@ -34,7 +34,7 @@ export default function Members({ supabase, club, role, userId }) {
   const [players, setPlayers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [email, setEmail] = useState('');
-  const [inviteRole, setInviteRole] = useState('viewer');
+  const [inviteRole, setInviteRole] = useState('player');
   const [inviteLink, setInviteLink] = useState('');
   const [busy, setBusy] = useState(false);
   const [actionUser, setActionUser] = useState(null);
