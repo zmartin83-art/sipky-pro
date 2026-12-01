@@ -476,7 +476,12 @@ function App() {
 
   async function createClubCreationRequest(event) {
     event.preventDefault();
-    if (!creationName.trim() || !standalonePlayer?.id) return;
+    if (!creationName.trim()) return;
+    const invitedPlayerIds = [...new Set([...(standalonePlayer?.id ? [standalonePlayer.id] : []), ...creationPlayers])];
+    if (invitedPlayerIds.length < 5) {
+      setMessage('Na založenie organizácie musíš pozvať aspoň päť hráčov.');
+      return;
+    }
     setCreationBusy(true); setMessage('');
     try {
       const { data: requestId, error } = await supabase.rpc('create_club_creation_request', {
@@ -484,13 +489,13 @@ function App() {
       });
       if (error) throw error;
       if (!requestId) throw new Error('Databáza nevrátila ID žiadosti.');
-      for (const playerId of [...new Set([standalonePlayer.id, ...creationPlayers])]) {
+      for (const playerId of invitedPlayerIds) {
         const result = await supabase.rpc('invite_player_to_club_creation', { p_request_id: requestId, p_player_id: playerId });
         if (result.error) throw result.error;
       }
       setCreationName(''); setCreationPlayers([]);
       setMessage('Žiadosť bola vytvorená. Každý pozvaný hráč vrátane zakladateľa musí osobne potvrdiť členstvo.');
-      await loadClubCreationData(standalonePlayer.id);
+      await loadClubCreationData(standalonePlayer?.id);
     } catch (error) {
       setMessage('Žiadosť sa nepodarilo vytvoriť: ' + (error?.message || 'Neznáma chyba'));
     } finally { setCreationBusy(false); }
@@ -1458,7 +1463,8 @@ function App() {
       !['completed', 'finished'].includes(String(m.status || '').toLowerCase()) || !m.winner_id
     );
     if (unfinished.length) {
-      setMessage(`Playoff zatiaľ nemožno vytvoriť. Zostáva dohrať alebo potvrdiť ${unfinished.length} skupinových zápasov.`);
+      setMessage(`Play
+      off zatiaľ nemožno vytvoriť. Zostáva dohrať alebo potvrdiť ${unfinished.length} skupinových zápasov.`);
       return;
     }
     const standings = tournamentGroups.map(group => ({ group, rows: calculateGroupStandings(tournament, group) }));
@@ -2132,7 +2138,7 @@ function App() {
                 setPage(label);
                 setMobileMenu(false);
                 setSearch('');
-                if (label === 'Kluby') loadPlatformClubs();
+                if (label === 'Kluby') { loadPlatformClubs(); loadClubCreationData(standalonePlayer?.id); }
               }}
             >
               <Icon size={19} />
@@ -2510,7 +2516,8 @@ function App() {
                             const table = calculateGroupStandings(managedTournament, group);
                             const groupMatches = tournamentMatches.filter(m => m.group_id === group.id);
                             return (
-                              <div className="sp-group-block" key={group.id}>
+                              <di
+                                v className="sp-group-block" key={group.id}>
                                 <div className="sp-group-title"><h3>{group.name}</h3><span>{groupMatches.length} zápasov</span></div>
                                 <div className="sp-table-wrap"><table className="sp-standings-table">
                                   <thead><tr><th>#</th><th>Hráč</th><th>Z</th><th>V</th><th>P</th><th>Legy</th><th>Body</th></tr></thead>
@@ -2929,6 +2936,36 @@ function App() {
                     ))}
                   </div>
                 ) : <p className="sp-empty">Zatiaľ sa nepodarilo načítať žiadne dostupné kluby.</p>}
+              </div>
+              <div className="sp-panel" style={{marginTop:22}}>
+                <span className="sp-kicker">NOVÁ ORGANIZÁCIA</span>
+                <h2>Založiť klub alebo družstvo</h2>
+                <p>Vyplň názov, vyber typ organizácie a pozvi najmenej päť hráčov bez aktívneho členstva v inom klube. Každý pozvaný hráč musí členstvo osobne potvrdiť. Po potvrdení môžeš žiadosť odoslať asociácii na schválenie.</p>
+                {message && <div className="sp-notice">{message}</div>}
+                <form className="sp-add-form" onSubmit={createClubCreationRequest}>
+                  <input value={creationName} onChange={e=>setCreationName(e.target.value)} placeholder="Názov klubu alebo družstva" required minLength={2}/>
+                  <select value={creationType} onChange={e=>setCreationType(e.target.value)}>
+                    <option value="team">Družstvo</option>
+                    <option value="civic_association">Občianske združenie (OZ)</option>
+                  </select>
+                  <label style={{display:'grid',gap:8,flexBasis:'100%'}}>
+                    <span>Vyber najmenej päť hráčov</span>
+                    <select multiple value={creationPlayers} onChange={e=>setCreationPlayers(Array.from(e.target.selectedOptions,o=>o.value))} style={{minHeight:150}}>
+                      {creationPlayerOptions.filter(p=>p.id!==standalonePlayer?.id).map(p=><option key={p.id} value={p.id}>{p.name}{p.nickname?` (${p.nickname})`:''}</option>)}
+                    </select>
+                    <small>{standalonePlayer ? 'Tvoj samostatný hráčsky profil bude pridaný automaticky.' : 'Vyber päť alebo viac hráčov, ktorí zatiaľ nie sú členmi iného klubu.'} Vybraní hráči musia pozvánku potvrdiť.</small>
+                  </label>
+                  <button className="sp-primary" disabled={creationBusy||!creationName.trim()||creationPlayers.length+(standalonePlayer?1:0)<5}>
+                    {creationBusy?'Spracúvam…':'Vytvoriť žiadosť a pozvať hráčov'}
+                  </button>
+                </form>
+                {creationRequests.length>0 && <div className="sp-list" style={{marginTop:18}}><h3>Moje žiadosti o založenie</h3>
+                  {creationRequests.map(r=><div className="sp-list-row" key={r.id}><strong>{r.requested_name||'Nová organizácia'}</strong>
+                    <span>{r.status==='approved'?'Schválená':r.status==='rejected'?'Zamietnutá':r.submitted_at?'Čaká na asociáciu':'Rozpracovaná – čaká na potvrdenia'}</span>
+                    <small>{r.organization_type==='civic_association'?'Občianske združenie':'Družstvo'}</small>
+                    {r.status==='pending'&&!r.submitted_at&&<button className="sp-primary" disabled={creationBusy} onClick={()=>submitClubCreationRequest(r.id)}>Odoslať asociácii na schválenie</button>}
+                  </div>)}
+                </div>}
               </div>
               <div className="sp-panel" style={{marginTop:22}}>
                 <span className="sp-kicker">SPRÁVA ČLENOV</span>
