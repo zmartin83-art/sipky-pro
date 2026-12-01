@@ -3,6 +3,7 @@ import { supabase } from './supabase';
 
 const START_SCORE = 501;
 const MAX_DARTS = 45;
+const DEFAULT_FREE_PLAY_CONFIG = { gameType: 501, checkoutMode: 'double', legsToWin: 3, setsEnabled: false, setsToWin: 2, legsPerSet: 3, maxRounds: 15, openingBullOff: true };
 
 export default function LiveScore({
   player1 = 'Hráč 1',
@@ -10,13 +11,23 @@ export default function LiveScore({
   onFinish,
   matchId,
   freePlay = false,
+  freePlayConfig = {},
 }) {
+  const config = { ...DEFAULT_FREE_PLAY_CONFIG, ...(freePlayConfig || {}) };
+  const gameStartScore = [301, 501, 701].includes(Number(config.gameType)) ? Number(config.gameType) : START_SCORE;
+  const maxDarts = Math.max(3, Number(config.maxRounds || 15) * 3);
+  const checkoutMode = config.checkoutMode || 'double';
+  const setsEnabled = Boolean(config.setsEnabled);
+  const setsToWin = Math.max(1, Number(config.setsToWin || 2));
+  const legsPerSet = Math.max(1, Number(config.legsPerSet || 3));
   const [scores, setScores] = useState([gameStartScore, gameStartScore]);
   const [legs, setLegs] = useState([0, 0]);
-  const [legsToWin, setLegsToWin] = useState(3);
+  const [sets, setSets] = useState([0, 0]);
+  const [legsToWin, setLegsToWin] = useState(Math.max(1, Number(config.legsToWin || 3)));
   const [currentPlayer, setCurrentPlayer] = useState(0);
   const [visitInput, setVisitInput] = useState('');
-  const [doubleOut, setDoubleOut] = useState(false);
+  const [doubleOut, setDoubleOut] = useState(config.checkoutMode === 'double');
+  const [bullOut, setBullOut] = useState(config.checkoutMode === 'bull');
   const [dartsThisVisit, setDartsThisVisit] = useState(3);
   const [dartsUsed, setDartsUsed] = useState([0, 0]);
   const [history, setHistory] = useState([]);
@@ -152,8 +163,8 @@ export default function LiveScore({
   async function loadMatch(showLoading = false) {
     if (freePlay) {
       setLoading(false);
-      setBullOffPhase(freePlayConfig.openingBullOff === false ? null : 'opening');
-      setMessage(freePlayConfig.openingBullOff === false ? 'Voľná hra – začína prvý hráč.' : 'Voľná hra – najskôr určite začínajúceho hráča rozstrelom na stred.');
+      setBullOffPhase(config.openingBullOff === false ? null : 'opening');
+      setMessage(config.openingBullOff === false ? 'Voľná hra – začína prvý hráč.' : 'Voľná hra – najskôr určite začínajúceho hráča rozstrelom na stred.');
       return;
     }
 
