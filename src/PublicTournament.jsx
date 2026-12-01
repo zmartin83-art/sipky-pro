@@ -1,7 +1,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from './supabase';
-import { Trophy, Radio, RefreshCw, CalendarDays, MapPin, Target, Users } from 'lucide-react';
+import { Trophy, Radio, RefreshCw, CalendarDays, MapPin, Target, Users, MonitorPlay } from 'lucide-react';
 
 export default function PublicTournament({ token }) {
   const [data, setData] = useState(null);
@@ -10,6 +10,7 @@ export default function PublicTournament({ token }) {
   const [updatedAt, setUpdatedAt] = useState(null);
   const [selectedMatchId, setSelectedMatchId] = useState(null);
   const [matchFilter, setMatchFilter] = useState('all');
+  const [tvMode, setTvMode] = useState(false);
 
   const load = useCallback(async (silent = false) => {
     if (!token) return;
@@ -106,6 +107,30 @@ export default function PublicTournament({ token }) {
   const completed = matches.filter(isCompleted);
   const live = matches.filter(isLive);
   const waiting = matches.filter(m => !isCompleted(m) && !isLive(m));
+  const boardCount = Math.max(0, Math.min(128, Math.floor(Number(data?.tournament?.board_count) || 0)));
+  const boardOverview = useMemo(() => {
+    const byBoard = new Map();
+    matches.forEach(match => {
+      const number = Number(match.board_number);
+      if (!Number.isInteger(number) || number < 1 || number > boardCount || isCompleted(match)) return;
+      if (!byBoard.has(number)) byBoard.set(number, []);
+      byBoard.get(number).push(match);
+    });
+
+    return Array.from({ length: boardCount }, (_, index) => {
+      const number = index + 1;
+      const assigned = byBoard.get(number) || [];
+      const liveMatch = assigned.find(isLive) || null;
+      const match = liveMatch || assigned[0] || null;
+      return {
+        number,
+        match,
+        assignedCount: assigned.length,
+        status: liveMatch ? 'live' : assigned.length ? 'assigned' : 'free',
+      };
+    });
+  }, [matches, boardCount]);
+  const unassignedWaiting = waiting.filter(m => !Number(m.board_number));
   const filteredMatches = matches.filter(m =>
     matchFilter === 'live' ? isLive(m) :
     matchFilter === 'completed' ? isCompleted(m) :
@@ -128,7 +153,7 @@ export default function PublicTournament({ token }) {
 
   if (error && !data) {
     return (
-      <div className="pt-page">
+      <div className={`pt-page${tvMode ? ' pt-tv-mode' : ''}`}>
         <div className="pt-state">
           <Trophy size={30} />
           <h1>Šípky Pro</h1>
@@ -145,7 +170,7 @@ export default function PublicTournament({ token }) {
     : '';
 
   return (
-    <div className="pt-page">
+    <div className={`pt-page${tvMode ? ' pt-tv-mode' : ''}`}>
       <header className="pt-header">
         <div className="pt-brand">
           <span>SP</span>
@@ -158,6 +183,16 @@ export default function PublicTournament({ token }) {
           <i /> LIVE PRENOS
           <button onClick={() => load()} title="Obnoviť">
             <RefreshCw size={16} />
+          </button>
+          <button
+            type="button"
+            className="pt-tv-toggle"
+            onClick={() => setTvMode(value => !value)}
+            aria-pressed={tvMode}
+            title={tvMode ? 'Vypnúť TV režim' : 'Zapnúť TV režim'}
+          >
+            <MonitorPlay size={16} />
+            <span>{tvMode ? 'Bežné zobrazenie' : 'TV režim'}</span>
           </button>
         </div>
       </header>
@@ -198,6 +233,50 @@ export default function PublicTournament({ token }) {
             </div>
           </div>
         </section>
+
+        {boardCount > 0 && (
+          <section className="pt-section pt-boards-section">
+            <h2><Target size={19} /> Prehľad terčov</h2>
+            <div className="pt-board-summary">
+              <span><i className="pt-board-dot live" /> {boardOverview.filter(b => b.status === 'live').length} LIVE</span>
+              <span><i className="pt-board-dot assigned" /> {boardOverview.filter(b => b.status === 'assigned').length} Pridelené</span>
+              <span><i className="pt-board-dot free" /> {boardOverview.filter(b => b.status === 'free').length} Voľné</span>
+            </div>
+            <div className="pt-board-grid">
+              {boardOverview.map(board => (
+                <article className={`pt-board-card pt-board-${board.status}`} key={board.number}>
+                  <div className="pt-board-card-top">
+                    <strong>TERČ {board.number}</strong>
+                    <span>{board.status === 'live' ? 'LIVE' : board.status === 'assigned' ? 'PRIDELENÝ' : 'VOĽNÝ'}</span>
+                  </div>
+                  {board.match ? (
+                    <>
+                      <div className="pt-board-players">
+                        <b>{board.match.player1_name || playerNames[board.match.player1_id] || 'Čaká na hráča'}</b>
+                        <small>vs</small>
+                        <b>{board.match.player2_name || playerNames[board.match.player2_id] || 'Čaká na hráča'}</b>
+                      </div>
+                      <div className="pt-board-match-bottom">
+                        <span>{board.status === 'live' ? 'Práve sa hrá' : 'Čaká na spustenie'}</span>
+                        <strong>{board.match.score1 ?? '–'} : {board.match.score2 ?? '–'}</strong>
+                      </div>
+                      {board.assignedCount > 1 && (
+                        <small className="pt-board-conflict">Pozor: na tento terč je pridelených {board.assignedCount} neukončených zápasov.</small>
+                      )}
+                    </>
+                  ) : (
+                    <p>Terč je momentálne voľný</p>
+                  )}
+                </article>
+              ))}
+            </div>
+            {unassignedWaiting.length > 0 && (
+              <p className="pt-board-unassigned">
+                {unassignedWaiting.length} čakajúcich {unassignedWaiting.length === 1 ? 'zápas' : 'zápasov'} zatiaľ nemá pridelený terč.
+              </p>
+            )}
+          </section>
+        )}
 
         {live.length > 0 && (
           <section className="pt-section">
@@ -427,6 +506,66 @@ export default function PublicTournament({ token }) {
 
       <style>{`
         .pt-page{min-height:100vh;background:#080f1c;color:#f8fafc;font-family:Inter,system-ui,sans-serif}
+        .pt-tv-toggle{display:flex;align-items:center;gap:7px;border:1px solid #475569;background:#17263b;color:#e2e8f0;border-radius:9px;padding:8px 11px;font-size:11px;font-weight:800;cursor:pointer}
+        .pt-tv-toggle[aria-pressed="true"]{background:#5b21b6;border-color:#a78bfa;color:#fff}
+        .pt-tv-mode .pt-header{height:76px;padding-left:28px;padding-right:28px}
+        .pt-tv-mode .pt-main{width:min(1800px,100%);padding:24px 28px 50px}
+        .pt-tv-mode .pt-qr-section{display:none}
+        .pt-tv-mode .pt-hero{padding:34px}
+        .pt-tv-mode .pt-hero h1{font-size:clamp(38px,4vw,60px)}
+        .pt-tv-mode .pt-stats strong{font-size:34px}
+        .pt-tv-mode .pt-stats span{font-size:13px}
+        .pt-tv-mode .pt-section{margin-top:36px}
+        .pt-tv-mode .pt-section h2{font-size:27px}
+        .pt-tv-mode .pt-match-grid{grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:18px}
+        .pt-tv-mode .pt-board-grid{grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
+        .pt-tv-mode .pt-board-card{padding:22px}
+        .pt-tv-mode .pt-board-card-top strong{font-size:20px}
+        .pt-tv-mode .pt-board-card-top span{font-size:12px}
+        .pt-tv-mode .pt-board-players b{font-size:18px}
+        .pt-tv-mode .pt-board-match-bottom{font-size:13px}
+        .pt-tv-mode .pt-board-match-bottom strong{font-size:22px}
+
+        .pt-tv-mode .pt-match{padding:24px}
+        .pt-tv-mode .pt-match-top{font-size:13px}
+        .pt-tv-mode .pt-player strong{font-size:20px}
+        .pt-tv-mode .pt-player em{font-size:38px}
+        .pt-tv-mode .pt-match footer{font-size:14px}
+        .pt-tv-mode .pt-schedule{padding:0 24px}
+        .pt-tv-mode .pt-schedule-row{grid-template-columns:110px minmax(0,1fr) 90px 130px;gap:18px;padding:18px 0;font-size:16px}
+        .pt-tv-mode .pt-board,.pt-tv-mode .pt-status{font-size:13px}
+        .pt-tv-mode .pt-schedule-row>strong{font-size:20px}
+        .pt-tv-mode .pt-match-filters button{font-size:13px;padding:10px 15px}
+        .pt-tv-mode .pt-round{min-width:280px}
+        .pt-tv-mode .pt-bracket-match{padding:16px}
+        .pt-tv-mode .pt-bracket-match div{font-size:15px}
+        .pt-tv-mode .pt-bracket-match small{font-size:12px}
+        .pt-tv-mode .pt-panel{padding:22px}
+        .pt-tv-mode table{font-size:15px}
+        .pt-tv-mode th,.pt-tv-mode td{padding:12px 10px}
+        .pt-board-summary{display:flex;gap:16px;flex-wrap:wrap;margin:-3px 0 14px;color:#cbd5e1;font-size:11px;font-weight:800}
+        .pt-board-summary span{display:flex;align-items:center;gap:7px}
+        .pt-board-dot{width:9px;height:9px;border-radius:50%;display:inline-block}
+        .pt-board-dot.live{background:#22c55e;box-shadow:0 0 9px #22c55e88}
+        .pt-board-dot.assigned{background:#f59e0b}
+        .pt-board-dot.free{background:#64748b}
+        .pt-board-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
+        .pt-board-card{min-width:0;padding:16px;border:1px solid #334155;border-radius:14px;background:#111e31}
+        .pt-board-live{border-color:#16a34a99;background:linear-gradient(145deg,#123326,#111e31)}
+        .pt-board-assigned{border-color:#b4530988}
+        .pt-board-card-top{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px}
+        .pt-board-card-top strong{font-size:15px;letter-spacing:.08em}
+        .pt-board-card-top span{font-size:9px;font-weight:900;letter-spacing:.1em;color:#94a3b8}
+        .pt-board-live .pt-board-card-top span{color:#86efac}
+        .pt-board-assigned .pt-board-card-top span{color:#fbbf24}
+        .pt-board-players{display:flex;flex-direction:column;gap:5px;min-height:54px}
+        .pt-board-players b{font-size:13px;overflow-wrap:anywhere}
+        .pt-board-players small{font-size:9px;color:#64748b}
+        .pt-board-match-bottom{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:12px;padding-top:10px;border-top:1px solid #334155;color:#94a3b8;font-size:10px}
+        .pt-board-match-bottom strong{color:#c4b5fd;font-size:17px}
+        .pt-board-card>p{margin:18px 0 5px;color:#94a3b8;font-size:12px}
+        .pt-board-unassigned{margin:12px 2px 0;color:#fbbf24;font-size:11px}
+        .pt-board-conflict{display:block;margin-top:9px;color:#fca5a5;font-size:10px;line-height:1.4}
         .pt-header{height:68px;padding:0 clamp(16px,4vw,48px);display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #263449;background:#0b1525;position:sticky;top:0;z-index:5}
         .pt-brand{display:flex;align-items:center;gap:12px}
         .pt-brand>span{display:grid;place-items:center;width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,#7c3aed,#2563eb);font-weight:900}
@@ -516,6 +655,14 @@ export default function PublicTournament({ token }) {
         .pt-modal-note{color:#94a3b8;font-size:11px;line-height:1.6;margin:16px 2px 0}
         @media(max-width:620px){
           .pt-main{padding:16px 12px 40px}
+          .pt-tv-mode .pt-main{padding:18px 12px 40px}
+          .pt-tv-mode .pt-header{padding:0 12px}
+          .pt-tv-mode .pt-tv-toggle{padding:7px 8px}
+          .pt-tv-mode .pt-tv-toggle span{font-size:10px}
+          .pt-tv-mode .pt-schedule-row{grid-template-columns:62px minmax(0,1fr) 52px;gap:7px;font-size:12px;padding:13px 0}
+          .pt-tv-mode .pt-schedule-row .pt-status{grid-column:2/-1}
+          .pt-tv-mode .pt-player strong{font-size:15px}
+          .pt-tv-mode .pt-player em{font-size:28px}
           .pt-qr-card{grid-template-columns:1fr;gap:16px}
           .pt-qr-image-wrap{justify-self:center;width:min(230px,100%)}
           .pt-hero{padding:20px}
