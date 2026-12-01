@@ -30,6 +30,7 @@ export default function LiveScore({
   const [matchCompleted, setMatchCompleted] = useState(false);
   const [pendingCheckout, setPendingCheckout] = useState(null);
   const [checkoutDart, setCheckoutDart] = useState(null);
+  const freePlayUndoRef = useRef([]);
 
   const mountedRef = useRef(false);
   const finishingRef = useRef(false);
@@ -151,8 +152,8 @@ export default function LiveScore({
   async function loadMatch(showLoading = false) {
     if (freePlay) {
       setLoading(false);
-      setBullOffPhase(null);
-      setMessage('Voľná hra – môžeš začať zapisovať.');
+      setBullOffPhase('opening');
+      setMessage('Voľná hra – najskôr určite začínajúceho hráča rozstrelom na stred.');
       return;
     }
 
@@ -350,6 +351,16 @@ export default function LiveScore({
     setVisitInput((old) => old.slice(0, -1));
   }
 
+  function saveFreePlayUndoSnapshot() {
+    if (!freePlay) return;
+    freePlayUndoRef.current.push({
+      scores: [...scores], legs: [...legs], currentPlayer, dartsUsed: [...dartsUsed],
+      history: [...historyRef.current], bullHistory: [...bullHistory],
+      bullOffPhase, matchCompleted, pendingCheckout, checkoutDart, message,
+    });
+    if (freePlayUndoRef.current.length > 100) freePlayUndoRef.current.shift();
+  }
+
   async function recordVisit() {
     if (saving || loading || matchCompleted || bullOffPhase) return;
 
@@ -382,6 +393,7 @@ export default function LiveScore({
       (after === 0 && !doubleOut);
 
     if (freePlay) {
+      saveFreePlayUndoSnapshot();
       setSaving(true);
       setVisitInput('');
       setDoubleOut(false);
@@ -391,6 +403,7 @@ export default function LiveScore({
         entered: value, darts, bust, checkout, bullOff: false, leg: legs[0] + legs[1] + 1,
       };
       if (checkout) {
+        setDartsUsed(old => old.map((count, index) => index === currentPlayer ? count + darts : count));
         setPendingCheckout({ player: currentPlayer, dartsThrown: darts, matchFinished: false, freePlay: true, entry });
         setCheckoutDart(null);
         setMessage(`${activeName} zavrel leg. Ktorou šípkou?`);
@@ -399,9 +412,15 @@ export default function LiveScore({
       }
       setHistory(old => { const next = [...old, entry]; historyRef.current = next; return next; });
       if (!bust) setScores(old => old.map((score, index) => index === currentPlayer ? after : score));
-      setDartsUsed(old => old.map((count, index) => index === currentPlayer ? count + darts : count));
+      const nextDartsUsed = dartsUsed.map((count, index) => index === currentPlayer ? count + darts : count);
+      setDartsUsed(nextDartsUsed);
       setCurrentPlayer(old => 1 - old);
-      setMessage(bust ? 'BUST – skóre sa vracia späť.' : 'Návšteva zapísaná.');
+      if (nextDartsUsed[0] >= MAX_DARTS && nextDartsUsed[1] >= MAX_DARTS) {
+        setBullOffPhase('final');
+        setMessage('Obaja hráči odohrali 15 kôl (45 šípok). O víťazovi rozhodne rozstrel na stred.');
+      } else {
+        setMessage(bust ? 'BUST – skóre sa vracia späť.' : 'Návšteva zapísaná.');
+      }
       setSaving(false);
       return;
     }
@@ -573,6 +592,37 @@ export default function LiveScore({
   async function recordBullOff(winnerSlot, isTie = false) {
     if (saving || !bullOffPhase || matchCompleted) return;
 
+    if (freePlay) {
+      saveFreePlayUndoSnapshot();
+      if (isTie) {
+        setBullHistory(old => [...old, { phase: bullOffPhase, is_tie: true }]);
+        setMessage('Rozstrel je nerozhodný. Hráči hádžu znova.');
+        return;
+      }
+      const phase = bullOffPhase;
+      setBullHistory(old => [...old, { phase, is_tie: false, winner_slot: winnerSlot + 1 }]);
+      if (phase === 'opening') {
+        setBullOffPhase(null);
+        setCurrentPlayer(winnerSlot);
+        setMessage(`${names[winnerSlot]} vyhráva úvodný rozstrel a začína.`);
+      } else {
+        const nextLegs = [...legs];
+        nextLegs[winnerSlot] += 1;
+        setLegs(nextLegs);
+        const won = nextLegs[winnerSlot] >= legsToWin;
+        setBullOffPhase(null);
+        setScores([START_SCORE, START_SCORE]);
+        setDartsUsed([0, 0]);
+        setCurrentPlayer(1 - winnerSlot);
+        setMessage(won ? `${names[winnerSlot]} vyhráva voľnú hru ${nextLegs[0]} : ${nextLegs[1]}!` : `${names[winnerSlot]} vyhráva leg rozstrelom na stred.`);
+        if (won) {
+          setMatchCompleted(true);
+          finishCallback({ legs: nextLegs, history, scores: [START_SCORE, START_SCORE], darts: [0, 0], saved: false, freePlay: true, bullOff: true });
+        }
+      }
+      return;
+    }
+
     setSaving(true);
     setMessage('Ukladám výsledok rozstrelu...');
 
@@ -640,7 +690,20 @@ export default function LiveScore({
   }
 
   async function undoLastVisit() {
-    if (saving || !history.length || !matchId) return;
+    if (saving) return;
+    if (freePlay) {
+      const previous = freePlayUndoRef.current.pop();
+      if (!previous) { setMessage('Nie je čo vrátiť.'); setUndoConfirm(false); return; }
+      setScores(previous.scores); setLegs(previous.legs); setCurrentPlayer(previous.currentPlayer);
+      setDartsUsed(previous.dartsUsed); setHistory(previous.history); historyRef.current = previous.history;
+      setBullHistory(previous.bullHistory); setBullOffPhase(previous.bullOffPhase);
+      setMatchCompleted(previous.matchCompleted); setPendingCheckout(previous.pendingCheckout);
+      setCheckoutDart(previous.checkoutDart); setMessage('Posledný krok bol vrátený.');
+      setVisitInput(''); setDoubleOut(false); setDartsThisVisit(3); setUndoConfirm(false);
+      finishingRef.current = false;
+      return;
+    }
+    if (!history.length || !matchId) return;
 
     setSaving(true);
     setMessage('Vraciam poslednú návštevu...');
@@ -935,7 +998,7 @@ export default function LiveScore({
             </div>
 
             <div style={{ ...styles.small, marginTop: 6 }}>
-              ŠÍPKY: {dartsUsed[i]} / {MAX_DARTS}
+              KOLÁ: {Math.ceil(dartsUsed[i] / 3)} / 15 · ŠÍPKY: {dartsUsed[i]} / {MAX_DARTS}
             </div>
 
             <div
@@ -978,7 +1041,7 @@ export default function LiveScore({
         </div>
         <div>
           <div style={styles.small}>HRA</div>
-          <div style={{ fontSize: 22, fontWeight: 900 }}>501 DOUBLE OUT</div>
+          <div style={{ fontSize: 22, fontWeight: 900 }}>501 · DOUBLE OUT / BULL ROZSTREL</div>
         </div>
         <div>
           <div style={styles.small}>AKTUÁLNY STAV</div>
@@ -1090,6 +1153,9 @@ export default function LiveScore({
           >
             NEROZHODNÉ – OPAKOVAŤ ROZSTREL
           </button>
+          {freePlay && bullOffPhase === 'opening' && (
+            <button style={{ ...styles.button, width: '100%', marginTop: 8 }} disabled={disabled} onClick={() => { setBullOffPhase(null); setCurrentPlayer(0); setMessage('Rozstrel preskočený. Začína prvý hráč.'); }}>PRESKOČIŤ ROZSTREL – ZAČÍNA PRVÝ HRÁČ</button>
+          )}
 
           <div style={{ ...styles.small, marginTop: 12 }}>
             Počet zaznamenaných pokusov:{' '}
@@ -1232,7 +1298,7 @@ export default function LiveScore({
               color: '#f3cc70',
             }}
             disabled={
-              !history.length ||
+              (!history.length && !(freePlay && freePlayUndoRef.current.length)) ||
               saving ||
               loading ||
               matchCompleted ||
@@ -1327,8 +1393,7 @@ export default function LiveScore({
               VRÁTIŤ POSLEDNÚ NÁVŠTEVU?
             </div>
             <div style={{ margin: '14px 0', color: '#d7e0ec' }}>
-              Posledná návšteva bude odstránená zo zápasu. Táto zmena sa uloží
-              aj do databázy.
+              {freePlay ? 'Posledná návšteva alebo rozstrel sa vráti späť iba v tejto voľnej hre. Nič sa neukladá do databázy.' : 'Posledná návšteva bude odstránená zo zápasu. Táto zmena sa uloží aj do databázy.'}
             </div>
             <div
               style={{
