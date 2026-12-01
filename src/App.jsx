@@ -125,6 +125,7 @@ function App() {
   const [linkingPlayer, setLinkingPlayer] = useState(null);
   const [standalonePlayer, setStandalonePlayer] = useState(null);
   const [standaloneMatches, setStandaloneMatches] = useState([]);
+  const [standaloneParticipants, setStandaloneParticipants] = useState({});
   const [standaloneBusy, setStandaloneBusy] = useState(false);
   const [availableClubs, setAvailableClubs] = useState([]);
   const [membershipRequests, setMembershipRequests] = useState([]);
@@ -133,9 +134,6 @@ function App() {
   const [selectedClubToJoin, setSelectedClubToJoin] = useState('');
   const [invitationEmail, setInvitationEmail] = useState('');
   const [membershipBusy, setMembershipBusy] = useState(false);
-  const [headToHeadPlayer, setHeadToHeadPlayer] = useState(null);
-  const [headToHeadMatches, setHeadToHeadMatches] = useState([]);
-  const [headToHeadBusy, setHeadToHeadBusy] = useState(false);
 
   const [matchPlayer1, setMatchPlayer1] = useState('');
   const [matchPlayer2, setMatchPlayer2] = useState('');
@@ -238,7 +236,6 @@ function App() {
       .from('club_members')
       .select('club_id, role, clubs(id, name)')
       .eq('user_id', session.user.id)
-      .is('left_at', null)
       .limit(1)
       .maybeSingle();
 
@@ -404,6 +401,17 @@ function App() {
       setTournaments([]);
     } else {
       setTournaments(publicTournaments || []);
+      // Mená potvrdených účastníkov načítame bezpečnou RPC funkciou,
+      // pretože bežné RLS pravidlá nemusia samostatnému hráčovi sprístupniť cudzie profily.
+      const participantRows = await Promise.all((publicTournaments || []).map(async tournament => {
+        const { data, error } = await supabase.rpc('get_public_tournament_participants', { p_tournament_id: tournament.id });
+        if (error) {
+          console.error('Účastníkov turnaja sa nepodarilo načítať:', tournament.id, error.message);
+          return [tournament.id, []];
+        }
+        return [tournament.id, data || []];
+      }));
+      setStandaloneParticipants(Object.fromEntries(participantRows));
     }
 
     if (profile?.id) {
@@ -849,41 +857,6 @@ function App() {
         r.tournament_id === tournamentId &&
         ['registered', 'confirmed'].includes(r.status)
     );
-  }
-
-  async function openHeadToHead(playerId, playerName) {
-    if (!playerId) return;
-    const myPlayer = players.find(player =>
-      String(player.user_id || player.auth_user_id || '') === String(session?.user?.id || '')
-    ) || (String(standalonePlayer?.id || '') === String(playerId) ? standalonePlayer : null);
-
-    if (!myPlayer?.id) {
-      setMessage('Tvoj účet nie je prepojený s hráčskym profilom. Vzájomné zápasy preto nie je možné určiť.');
-      return;
-    }
-    if (String(myPlayer.id) === String(playerId)) {
-      setMessage('Toto je tvoj vlastný hráčsky profil. Vyber iného hráča.');
-      return;
-    }
-
-    setHeadToHeadPlayer({ id: playerId, name: playerName || 'Hráč' });
-    setHeadToHeadMatches([]);
-    setHeadToHeadBusy(true);
-    const pairFilter = `and(player1_id.eq.${myPlayer.id},player2_id.eq.${playerId}),and(player1_id.eq.${playerId},player2_id.eq.${myPlayer.id})`;
-    const { data, error } = await supabase
-      .from('matches')
-      .select('id, tournament_id, player1_id, player2_id, score1, score2, winner_id, status, round_number, match_number, tournaments(name, event_date)')
-      .or(pairFilter)
-      .in('status', ['completed', 'finished'])
-      .order('tournament_id', { ascending: false });
-
-    if (error) {
-      setMessage('Vzájomné zápasy sa nepodarilo načítať: ' + error.message);
-      setHeadToHeadPlayer(null);
-    } else {
-      setHeadToHeadMatches(data || []);
-    }
-    setHeadToHeadBusy(false);
   }
 
   function getTournamentPlayerName(playerId, tournamentId) {
@@ -1911,7 +1884,7 @@ function App() {
             </div>}
 
             <div id="standalone-tournaments" className="sp-panel" style={{marginTop:22}}><div className="sp-page-title"><div><span className="sp-kicker">SÚŤAŽE PRE HRÁČOV</span><h2>Otvorené turnaje</h2><p>Môžeš sa prihlásiť aj na turnaje organizované klubmi, ak sú verejne dostupné.</p></div></div>
-              <div className="sp-tournament-list">{openTournaments.map(t=>{const reg=myRegistrationFor(t);const busy=registrationBusy===t.id;return <article className="sp-tournament-card" key={t.id}><div className="sp-tournament-card-top"><span className="sp-status">{t.status==='ongoing'?'Prebieha':'Pripravovaný'}</span><strong>{t.name}</strong></div><div className="sp-tournament-meta"><span><CalendarDays size={15}/> {t.event_date || 'Dátum neurčený'} {t.start_time?.slice(0,5)||''}</span><span><MapPin size={15}/> {t.location || 'Miesto neurčené'}</span><span><Users size={15}/> {t.max_players || 'Bez limitu'} hráčov</span></div><p>Hra: {t.game_type || '501'} · Predbežný systém: {formatLabel(t.settings?.preliminary_format || t.format)} · Štartovné: {Number(t.entry_fee||0).toFixed(2)} €</p>{reg?<div className="sp-my-registration"><span className={reg.status==='waitlist'?'sp-waiting-badge':'sp-registered-badge'}>{reg.status==='waitlist'?'Čakacia listina':'Prihlásený na turnaj'}</span><button className="sp-outline" disabled={busy} onClick={()=>cancelStandaloneRegistration(t)}><UserMinus size={15}/>Odhlásiť sa</button></div>:<button className="sp-primary" disabled={!standalonePlayer||busy||t.status!=='planned'} onClick={()=>registerStandaloneForTournament(t)}>{busy?'Spracúvam…':'Prihlásiť sa na turnaj'}</button>}</article>})}{!openTournaments.length&&<p className="sp-empty">Momentálne nie sú dostupné žiadne verejné turnaje.</p>}</div>
+              <div className="sp-tournament-list">{openTournaments.map(t=>{const reg=myRegistrationFor(t);const busy=registrationBusy===t.id;return <article className="sp-tournament-card" key={t.id}><div className="sp-tournament-card-top"><span className="sp-status">{t.status==='ongoing'?'Prebieha':'Pripravovaný'}</span><strong>{t.name}</strong></div><div className="sp-tournament-meta"><span><CalendarDays size={15}/> {t.event_date || 'Dátum neurčený'} {t.start_time?.slice(0,5)||''}</span><span><MapPin size={15}/> {t.location || 'Miesto neurčené'}</span><span><Users size={15}/> {t.max_players || 'Bez limitu'} hráčov</span></div><p>Hra: {t.game_type || '501'} · Predbežný systém: {formatLabel(t.settings?.preliminary_format || t.format)} · Štartovné: {Number(t.entry_fee||0).toFixed(2)} €</p><div className="sp-registered-list"><details><summary><Users size={15}/>Prihlásení hráči ({(standaloneParticipants[t.id] || []).length})</summary>{(standaloneParticipants[t.id] || []).length ? <ol>{(standaloneParticipants[t.id] || []).map((player, index) => <li key={player.player_id}><span>{index + 1}. {player.name || 'Hráč'}</span>{player.nickname && <small>{player.nickname}</small>}</li>)}</ol> : <p className="sp-empty-small">Zatiaľ nie je prihlásený žiadny hráč.</p>}</details></div>{reg?<div className="sp-my-registration"><span className={reg.status==='waitlist'?'sp-waiting-badge':'sp-registered-badge'}>{reg.status==='waitlist'?'Čakacia listina':'Prihlásený na turnaj'}</span><button className="sp-outline" disabled={busy} onClick={()=>cancelStandaloneRegistration(t)}><UserMinus size={15}/>Odhlásiť sa</button></div>:<button className="sp-primary" disabled={!standalonePlayer||busy||t.status!=='planned'} onClick={()=>registerStandaloneForTournament(t)}>{busy?'Spracúvam…':'Prihlásiť sa na turnaj'}</button>}</article>})}{!openTournaments.length&&<p className="sp-empty">Momentálne nie sú dostupné žiadne verejné turnaje.</p>}</div>
             </div>
             <div id="standalone-matches" className="sp-panel" style={{marginTop:22}}><span className="sp-kicker">OSOBNÁ HISTÓRIA</span><h2>Moje zápasy</h2>{standaloneMatches.length?<div className="sp-list">{standaloneMatches.map(m=><div className="sp-list-row" key={m.id}><strong>{m.tournaments?.name || 'Turnaj'}</strong><span>{m.score1 ?? '–'} : {m.score2 ?? '–'}</span><small>{m.status==='completed'||m.status==='finished'?'Ukončený zápas':'Rozpracovaný zápas'}</small></div>)}</div>:<p className="sp-empty">Zatiaľ nemáš zaznamenané žiadne zápasy.</p>}</div>
           </section>
@@ -2602,13 +2575,7 @@ function App() {
                             <ol>
                               {confirmed.map((r, index) => (
                                 <li key={r.id}>
-                                  <button
-                                    type="button"
-                                    className="sp-player-name-link"
-                                    onClick={() => openHeadToHead(r.player_id, r.players?.name || r.players?.nickname || 'Hráč')}
-                                  >
-                                    {index + 1}. {r.players?.name || 'Hráč'}
-                                  </button>
+                                  <span>{index + 1}. {r.players?.name || 'Hráč'}</span>
                                   {r.players?.nickname && <small>{r.players.nickname}</small>}
                                 </li>
                               ))}
@@ -2967,53 +2934,6 @@ function App() {
               </button>
             </div>
           </form>
-        </div>
-      )}
-
-      {headToHeadPlayer && (
-        <div className="sp-modal-backdrop" onClick={() => setHeadToHeadPlayer(null)}>
-          <section className="sp-modal sp-h2h-modal" onClick={event => event.stopPropagation()}>
-            <div className="sp-modal-head">
-              <div>
-                <span className="sp-kicker">ŠÍPKY PRO · ŠTATISTIKA</span>
-                <h2>Vzájomné zápasy</h2>
-                <p className="sp-h2h-subtitle">Ty a {headToHeadPlayer.name}</p>
-              </div>
-              <button type="button" className="sp-icon-btn" onClick={() => setHeadToHeadPlayer(null)} aria-label="Zavrieť"><X /></button>
-            </div>
-            {headToHeadBusy ? (
-              <p className="sp-empty-small">Načítavam odohrané zápasy…</p>
-            ) : (
-              <>
-                <div className="sp-h2h-summary">
-                  <div><strong>{headToHeadMatches.length}</strong><span>zápasov</span></div>
-                  <div><strong>{headToHeadMatches.filter(match => String(match.winner_id) === String(players.find(player => String(player.user_id || player.auth_user_id || '') === String(session?.user?.id || ''))?.id || standalonePlayer?.id)).length}</strong><span>tvoje výhry</span></div>
-                  <div><strong>{headToHeadMatches.filter(match => String(match.winner_id) === String(headToHeadPlayer.id)).length}</strong><span>výhry súpera</span></div>
-                </div>
-                {headToHeadMatches.length ? (
-                  <div className="sp-h2h-list">
-                    {headToHeadMatches.map(match => {
-                      const me = players.find(player => String(player.user_id || player.auth_user_id || '') === String(session?.user?.id || '')) || standalonePlayer;
-                      const mySide = String(match.player1_id) === String(me?.id) ? 1 : 2;
-                      const myScore = mySide === 1 ? match.score1 : match.score2;
-                      const opponentScore = mySide === 1 ? match.score2 : match.score1;
-                      const outcome = String(match.winner_id) === String(me?.id) ? 'Výhra' : String(match.winner_id) === String(headToHeadPlayer.id) ? 'Prehra' : 'Bez víťaza';
-                      return (
-                        <article className="sp-h2h-match" key={match.id}>
-                          <div><strong>{match.tournaments?.name || 'Turnaj'}</strong><small>{match.tournaments?.event_date ? new Date(match.tournaments.event_date).toLocaleDateString('sk-SK') : 'Dátum neuvedený'}</small></div>
-                          <b>{myScore ?? '—'} : {opponentScore ?? '—'}</b>
-                          <span className={outcome === 'Výhra' ? 'sp-h2h-win' : outcome === 'Prehra' ? 'sp-h2h-loss' : ''}>{outcome}</span>
-                        </article>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <p className="sp-empty-small">Zatiaľ nemáte žiadne vzájomné odohrané zápasy.</p>
-                )}
-              </>
-            )}
-            <div className="sp-modal-actions"><button type="button" className="sp-outline" onClick={() => setHeadToHeadPlayer(null)}>Zavrieť</button></div>
-          </section>
         </div>
       )}
 
@@ -3533,23 +3453,6 @@ function App() {
         .sp-standings-table { width:100%; border-collapse:collapse; font-size:12px; min-width:420px; }
         .sp-standings-table th,.sp-standings-table td { text-align:left; padding:9px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
         .sp-standings-table th { color:var(--muted); font-size:10px; text-transform:uppercase; }
-        .sp-player-name-link { padding:0; border:0; background:transparent; color:#f1d58d; font:inherit; font-weight:750; text-align:left; cursor:pointer; }
-        .sp-player-name-link:hover { color:#fff; text-decoration:underline; }
-        .sp-h2h-modal { width:min(600px,100%); }
-        .sp-h2h-subtitle { margin:6px 0 0; color:var(--muted); font-size:13px; }
-        .sp-h2h-summary { display:grid; grid-template-columns:repeat(3,1fr); gap:9px; }
-        .sp-h2h-summary>div { display:grid; gap:4px; padding:13px 8px; border:1px solid var(--line); border-radius:11px; background:#0c192b; text-align:center; }
-        .sp-h2h-summary strong { color:var(--gold2); font-size:23px; }
-        .sp-h2h-summary span { color:var(--muted); font-size:11px; }
-        .sp-h2h-list { display:grid; gap:8px; max-height:45vh; overflow:auto; }
-        .sp-h2h-match { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:12px; padding:11px; border:1px solid var(--line); border-radius:10px; background:#0c192b; }
-        .sp-h2h-match>div { display:grid; gap:4px; min-width:0; }
-        .sp-h2h-match>div strong { font-size:12px; }
-        .sp-h2h-match small { color:var(--muted); font-size:10px; }
-        .sp-h2h-match>b { color:var(--gold2); font-size:17px; white-space:nowrap; }
-        .sp-h2h-match>span { color:var(--muted); font-size:11px; font-weight:800; }
-        .sp-h2h-match .sp-h2h-win { color:#70e0b0; }
-        .sp-h2h-match .sp-h2h-loss { color:#ff9c9c; }
         .sp-standings-table tr.qualifies td:first-child { color:var(--gold2); font-weight:900; }
         .sp-standings-table tr.qualifies { background:rgba(217,180,92,.06); }
         .sp-group-matches { display:grid; gap:7px; margin-top:14px; }
