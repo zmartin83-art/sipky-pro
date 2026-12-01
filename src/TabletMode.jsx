@@ -686,7 +686,7 @@ const CRICKET_TARGETS = [20, 19, 18, 17, 16, 15, 25];
 function GuestFreePlay({ onClose }) {
   const [setup, setSetup] = useState(true);
   const [mode, setMode] = useState('501');
-  const [outRule, setOutRule] = useState('double_out');
+  const [outRule, setOutRule] = useState('double');
   const [names, setNames] = useState(['Hráč 1', 'Hráč 2']);
   const [nameDraft, setNameDraft] = useState('');
   const [players, setPlayers] = useState([]);
@@ -698,10 +698,41 @@ function GuestFreePlay({ onClose }) {
   const [winner, setWinner] = useState(null);
   const [notice, setNotice] = useState('');
   const [confirmEnd, setConfirmEnd] = useState(false);
+  const [liveScoreStarted, setLiveScoreStarted] = useState(false);
+  const [legsToWin, setLegsToWin] = useState(3);
+  const [setsEnabled, setSetsEnabled] = useState(false);
+  const [setsToWin, setSetsToWin] = useState(2);
+  const [legsPerSet, setLegsPerSet] = useState(3);
+  const [maxRounds, setMaxRounds] = useState(15);
+  const [openingBullOff, setOpeningBullOff] = useState(true);
 
   const activePlayers = useMemo(() => players.filter(p => p.active), [players]);
   const activeIndex = activePlayers.findIndex(p => p.id === players[turn]?.id);
   const current = players[turn];
+
+  if (liveScoreStarted) {
+    return (
+      <div className="sp-tablet-live">
+        <LiveScore
+          key={`guest-${mode}-${names[0]}-${names[1]}`}
+          freePlay
+          player1={names[0] || 'Hráč 1'}
+          player2={names[1] || 'Hráč 2'}
+          freePlayConfig={{
+            gameType: Number(mode),
+            checkoutMode: outRule,
+            legsToWin,
+            setsEnabled,
+            setsToWin,
+            legsPerSet,
+            maxRounds,
+            openingBullOff,
+          }}
+          onFinish={() => setLiveScoreStarted(false)}
+        />
+      </div>
+    );
+  }
 
   const addName = () => {
     const value = nameDraft.trim();
@@ -715,7 +746,13 @@ function GuestFreePlay({ onClose }) {
 
   const start = () => {
     const clean = names.map(n => n.trim()).filter(Boolean);
-    if (clean.length < 1) { setNotice('Pridaj aspoň jedného hráča.'); return; }
+    if (clean.length < 2) { setNotice('Pre túto hru zadaj aspoň dvoch hráčov.'); return; }
+    if (mode !== 'Cricket') {
+      if (clean.length !== 2) { setNotice('Režimy 301/501/701 podporujú zatiaľ presne dvoch hráčov. Odstráň ďalších hráčov.'); return; }
+      setNotice('');
+      setLiveScoreStarted(true);
+      return;
+    }
     setPlayers(clean.map((name, i) => ({
       id: `${Date.now()}-${i}`, name, active: true,
       score: STARTS[mode] || 0,
@@ -811,7 +848,8 @@ function GuestFreePlay({ onClose }) {
 
   if (setup) return <div style={styles.root}><div style={styles.panel}>
     <div style={{ display:'flex', justifyContent:'space-between', gap:12, alignItems:'center', flexWrap:'wrap' }}><div><div style={{ color:'#d9b45c', fontSize:12, fontWeight:900, letterSpacing:2 }}>ŠÍPKY PRO / VOĽNÁ HRA</div><h1 style={{ margin:'8px 0' }}>Hráči bez registrácie</h1><p style={{ color:'#9eacc1', margin:0 }}>Dočasná hra pre návštevníkov. Výsledky sa neukladajú.</p></div><button style={styles.button} onClick={onClose}>Späť na rozpis terča</button></div>
-    <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(210px,1fr))', gap:14, marginTop:24 }}><label style={{ display:'grid', gap:8 }}>Herný režim<select style={styles.input} value={mode} onChange={e=>setMode(e.target.value)}><option value="301">301</option><option value="501">501</option><option value="701">701</option><option value="Cricket">Cricket</option></select></label>{mode !== 'Cricket' && <label style={{ display:'grid', gap:8 }}>Ukončenie hry<select style={styles.input} value={outRule} onChange={e=>setOutRule(e.target.value)}><option value="double_out">Double Out</option><option value="single_out">Single Out</option><option value="master_out">Master Out</option></select></label>}</div>
+    <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(210px,1fr))', gap:14, marginTop:24 }}><label style={{ display:'grid', gap:8 }}>Herný režim<select style={styles.input} value={mode} onChange={e=>setMode(e.target.value)}><option value="301">301</option><option value="501">501</option><option value="701">701</option><option value="Cricket">Cricket</option></select></label>{mode !== 'Cricket' && <label style={{ display:'grid', gap:8 }}>Ukončenie hry<select style={styles.input} value={outRule} onChange={e=>setOutRule(e.target.value)}><option value="double">Double Out</option><option value="bull">Bull Out</option><option value="straight">Straight Out</option></select></label>}</div>
+    {mode !== 'Cricket' && <section style={{ marginTop:18, padding:14, border:'1px solid #344963', borderRadius:12, background:'#0d192b' }}><h3 style={{ marginTop:0 }}>Nastavenie zápasu</h3><div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(145px,1fr))', gap:12 }}><label style={{ display:'grid', gap:6 }}>Legy na výhru<input type="number" min="1" max="15" style={styles.input} value={legsToWin} onChange={e=>setLegsToWin(Math.max(1,Math.min(15,Number(e.target.value)||1)))} /></label><label style={{ display:'grid', gap:6 }}>Limit kôl na hráča<input type="number" min="1" max="30" style={styles.input} value={maxRounds} onChange={e=>setMaxRounds(Math.max(1,Math.min(30,Number(e.target.value)||1)))} /></label><label style={{ display:'grid', gap:6 }}>Sety na výhru<input type="number" min="1" max="7" style={styles.input} value={setsToWin} onChange={e=>setSetsToWin(Math.max(1,Math.min(7,Number(e.target.value)||1)))} disabled={!setsEnabled} /></label><label style={{ display:'grid', gap:6 }}>Legy v jednom sete<input type="number" min="1" max="9" style={styles.input} value={legsPerSet} onChange={e=>setLegsPerSet(Math.max(1,Math.min(9,Number(e.target.value)||1)))} disabled={!setsEnabled} /></label></div><label style={{ display:'flex', alignItems:'center', gap:9, marginTop:12 }}><input type="checkbox" checked={setsEnabled} onChange={e=>setSetsEnabled(e.target.checked)} /> Hrať na sety</label><label style={{ display:'flex', alignItems:'center', gap:9, marginTop:10 }}><input type="checkbox" checked={openingBullOff} onChange={e=>setOpeningBullOff(e.target.checked)} /> Úvodný rozstrel na stred</label><p style={{ color:'#9eacc1', fontSize:13, marginBottom:0 }}>Po dosiahnutí limitu kôl (3 šípky v každom kole) rozhodne o legu rozstrel na stred.</p></section>}
     <h3 style={{ marginTop:24 }}>Zoznam hráčov ({names.length}/8)</h3><div style={{ display:'grid', gap:9 }}>{names.map((n,i)=><div key={i} style={{ display:'flex', gap:8 }}><input style={styles.input} value={n} onChange={e=>rename(i,e.target.value)} placeholder={`Meno hráča ${i+1}`} /><button style={styles.button} onClick={()=>removeName(i)}>Odstrániť</button></div>)}</div>
     {names.length<8 && <div style={{ display:'flex', gap:8, marginTop:10 }}><input style={styles.input} value={nameDraft} onChange={e=>setNameDraft(e.target.value)} placeholder="Meno ďalšieho hráča" onKeyDown={e=>e.key==='Enter'&&addName()} /><button style={styles.button} onClick={addName}>Pridať hráča</button></div>}
     {notice && <p style={{ color:'#ffb4b8' }}>{notice}</p>}<button style={{ ...styles.button, ...styles.gold, width:'100%', marginTop:22 }} onClick={start}>SPUSTIŤ VOĽNÚ HRU</button>
