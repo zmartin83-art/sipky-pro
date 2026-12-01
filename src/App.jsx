@@ -126,6 +126,9 @@ function App() {
   const [standalonePlayer, setStandalonePlayer] = useState(null);
   const [standaloneMatches, setStandaloneMatches] = useState([]);
   const [standaloneParticipants, setStandaloneParticipants] = useState({});
+  const [headToHeadPlayer, setHeadToHeadPlayer] = useState(null);
+  const [headToHeadMatches, setHeadToHeadMatches] = useState([]);
+  const [headToHeadBusy, setHeadToHeadBusy] = useState(false);
   const [standaloneBusy, setStandaloneBusy] = useState(false);
   const [availableClubs, setAvailableClubs] = useState([]);
   const [membershipRequests, setMembershipRequests] = useState([]);
@@ -401,17 +404,18 @@ function App() {
       setTournaments([]);
     } else {
       setTournaments(publicTournaments || []);
-      // Mená potvrdených účastníkov načítame bezpečnou RPC funkciou,
-      // pretože bežné RLS pravidlá nemusia samostatnému hráčovi sprístupniť cudzie profily.
-      const participantRows = await Promise.all((publicTournaments || []).map(async tournament => {
-        const { data, error } = await supabase.rpc('get_public_tournament_participants', { p_tournament_id: tournament.id });
+      // Verejné mená potvrdených účastníkov načítame cez bezpečnú RPC funkciu.
+      const participantEntries = await Promise.all((publicTournaments || []).map(async tournament => {
+        const { data, error } = await supabase.rpc('get_public_tournament_participants', {
+          p_tournament_id: tournament.id,
+        });
         if (error) {
-          console.error('Účastníkov turnaja sa nepodarilo načítať:', tournament.id, error.message);
+          console.error('Účastníkov turnaja sa nepodarilo načítať:', error);
           return [tournament.id, []];
         }
         return [tournament.id, data || []];
       }));
-      setStandaloneParticipants(Object.fromEntries(participantRows));
+      setStandaloneParticipants(Object.fromEntries(participantEntries));
     }
 
     if (profile?.id) {
@@ -435,6 +439,27 @@ function App() {
       setStandaloneMatches([]);
     }
     await loadStandaloneMembershipData();
+  }
+
+  async function openHeadToHead(player) {
+    if (!standalonePlayer?.id || !player?.player_id) return;
+    setHeadToHeadPlayer(player);
+    setHeadToHeadMatches([]);
+    setHeadToHeadBusy(true);
+    const myId = standalonePlayer.id;
+    const opponentId = player.player_id;
+    const { data, error } = await supabase
+      .from('matches')
+      .select('id, tournament_id, player1_id, player2_id, score1, score2, winner_id, status, round_number, match_number, tournaments(name, event_date)')
+      .or(`and(player1_id.eq.${myId},player2_id.eq.${opponentId}),and(player1_id.eq.${opponentId},player2_id.eq.${myId})`)
+      .in('status', ['completed', 'finished'])
+      .order('round_number', { ascending: false });
+    if (error) {
+      setMessage('Vzájomné zápasy sa nepodarilo načítať: ' + error.message);
+    } else {
+      setHeadToHeadMatches(data || []);
+    }
+    setHeadToHeadBusy(false);
   }
 
   async function createStandaloneProfile(event) {
@@ -1884,12 +1909,19 @@ function App() {
             </div>}
 
             <div id="standalone-tournaments" className="sp-panel" style={{marginTop:22}}><div className="sp-page-title"><div><span className="sp-kicker">SÚŤAŽE PRE HRÁČOV</span><h2>Otvorené turnaje</h2><p>Môžeš sa prihlásiť aj na turnaje organizované klubmi, ak sú verejne dostupné.</p></div></div>
-              <div className="sp-tournament-list">{openTournaments.map(t=>{const reg=myRegistrationFor(t);const busy=registrationBusy===t.id;return <article className="sp-tournament-card" key={t.id}><div className="sp-tournament-card-top"><span className="sp-status">{t.status==='ongoing'?'Prebieha':'Pripravovaný'}</span><strong>{t.name}</strong></div><div className="sp-tournament-meta"><span><CalendarDays size={15}/> {t.event_date || 'Dátum neurčený'} {t.start_time?.slice(0,5)||''}</span><span><MapPin size={15}/> {t.location || 'Miesto neurčené'}</span><span><Users size={15}/> {t.max_players || 'Bez limitu'} hráčov</span></div><p>Hra: {t.game_type || '501'} · Predbežný systém: {formatLabel(t.settings?.preliminary_format || t.format)} · Štartovné: {Number(t.entry_fee||0).toFixed(2)} €</p><div className="sp-registered-list"><details><summary><Users size={15}/>Prihlásení hráči ({(standaloneParticipants[t.id] || []).length})</summary>{(standaloneParticipants[t.id] || []).length ? <ol>{(standaloneParticipants[t.id] || []).map((player, index) => <li key={player.player_id}><span>{index + 1}. {player.name || 'Hráč'}</span>{player.nickname && <small>{player.nickname}</small>}</li>)}</ol> : <p className="sp-empty-small">Zatiaľ nie je prihlásený žiadny hráč.</p>}</details></div>{reg?<div className="sp-my-registration"><span className={reg.status==='waitlist'?'sp-waiting-badge':'sp-registered-badge'}>{reg.status==='waitlist'?'Čakacia listina':'Prihlásený na turnaj'}</span><button className="sp-outline" disabled={busy} onClick={()=>cancelStandaloneRegistration(t)}><UserMinus size={15}/>Odhlásiť sa</button></div>:<button className="sp-primary" disabled={!standalonePlayer||busy||t.status!=='planned'} onClick={()=>registerStandaloneForTournament(t)}>{busy?'Spracúvam…':'Prihlásiť sa na turnaj'}</button>}</article>})}{!openTournaments.length&&<p className="sp-empty">Momentálne nie sú dostupné žiadne verejné turnaje.</p>}</div>
+              <div className="sp-tournament-list">{openTournaments.map(t=>{const reg=myRegistrationFor(t);const busy=registrationBusy===t.id;const participants=standaloneParticipants[t.id]||[];return <article className="sp-tournament-card" key={t.id}><div className="sp-tournament-card-top"><span className="sp-status">{t.status==='ongoing'?'Prebieha':'Pripravovaný'}</span><strong>{t.name}</strong></div><div className="sp-tournament-meta"><span><CalendarDays size={15}/> {t.event_date || 'Dátum neurčený'} {t.start_time?.slice(0,5)||''}</span><span><MapPin size={15}/> {t.location || 'Miesto neurčené'}</span><span><Users size={15}/> {t.max_players || 'Bez limitu'} hráčov</span></div><p>Hra: {t.game_type || '501'} · Predbežný systém: {formatLabel(t.settings?.preliminary_format || t.format)} · Štartovné: {Number(t.entry_fee||0).toFixed(2)} €</p>{reg?<div className="sp-my-registration"><span className={reg.status==='waitlist'?'sp-waiting-badge':'sp-registered-badge'}>{reg.status==='waitlist'?'Čakacia listina':'Prihlásený na turnaj'}</span><button className="sp-outline" disabled={busy} onClick={()=>cancelStandaloneRegistration(t)}><UserMinus size={15}/>Odhlásiť sa</button></div>:<button className="sp-primary" disabled={!standalonePlayer||busy||t.status!=='planned'} onClick={()=>registerStandaloneForTournament(t)}>{busy?'Spracúvam…':'Prihlásiť sa na turnaj'}</button>}
+                <div className="sp-registered-list"><details><summary><Users size={15}/> Prihlásení hráči ({participants.length})</summary>{participants.length?<ol>{participants.map((player,index)=><li key={player.player_id}><button type="button" className="sp-participant-link" onClick={()=>openHeadToHead(player)} disabled={!standalonePlayer || player.player_id===standalonePlayer.id}>{index+1}. {player.name || 'Hráč'}{player.nickname ? <small>{player.nickname}</small> : null}</button></li>)}</ol>:<p className="sp-empty-small">Zatiaľ nie je prihlásený žiadny hráč.</p>}</details></div>
+              </article>})}{!openTournaments.length&&<p className="sp-empty">Momentálne nie sú dostupné žiadne verejné turnaje.</p>}</div>
             </div>
+            {headToHeadPlayer && <div className="sp-modal-backdrop" onClick={()=>setHeadToHeadPlayer(null)}><div className="sp-modal" role="dialog" aria-modal="true" onClick={e=>e.stopPropagation()}><div className="sp-modal-head"><div><span className="sp-kicker">VZÁJOMNÉ ZÁPASY</span><h2>{standalonePlayer?.name} – {headToHeadPlayer.name}</h2></div><button type="button" className="sp-icon-btn" onClick={()=>setHeadToHeadPlayer(null)}><X/></button></div>{headToHeadBusy?<p className="sp-empty">Načítavam vzájomné zápasy…</p>:headToHeadMatches.length?<><div className="sp-registration-summary"><div><strong>{headToHeadMatches.length}</strong><span>Vzájomné zápasy</span></div><div><strong>{headToHeadMatches.filter(m=>m.winner_id===standalonePlayer.id).length}</strong><span>Tvoje výhry</span></div><div><strong>{headToHeadMatches.filter(m=>m.winner_id===headToHeadPlayer.player_id).length}</strong><span>Výhry súpera</span></div></div><div className="sp-list">{headToHeadMatches.map(m=>{const mineFirst=m.player1_id===standalonePlayer.id;const myScore=mineFirst?m.score1:m.score2;const opponentScore=mineFirst?m.score2:m.score1;return <div className="sp-list-row" key={m.id}><strong>{m.tournaments?.name || 'Turnaj'}</strong><span>{myScore ?? '–'} : {opponentScore ?? '–'}</span><small>{m.tournaments?.event_date || 'Dátum neuvedený'} · {m.winner_id===standalonePlayer.id?'Tvoja výhra':m.winner_id===headToHeadPlayer.player_id?'Výhra súpera':'Bez víťaza'}</small></div>})}</div></>:<p className="sp-empty">Zatiaľ ste spolu neodohrali žiadny zaznamenaný a ukončený zápas.</p>}</div></div>}
             <div id="standalone-matches" className="sp-panel" style={{marginTop:22}}><span className="sp-kicker">OSOBNÁ HISTÓRIA</span><h2>Moje zápasy</h2>{standaloneMatches.length?<div className="sp-list">{standaloneMatches.map(m=><div className="sp-list-row" key={m.id}><strong>{m.tournaments?.name || 'Turnaj'}</strong><span>{m.score1 ?? '–'} : {m.score2 ?? '–'}</span><small>{m.status==='completed'||m.status==='finished'?'Ukončený zápas':'Rozpracovaný zápas'}</small></div>)}</div>:<p className="sp-empty">Zatiaľ nemáš zaznamenané žiadne zápasy.</p>}</div>
           </section>
         </main>
         <style>{`
+        .sp-standalone-app .sp-participant-link { border:0;background:transparent;color:#dce5f2;padding:3px 0;text-align:left;font:inherit;cursor:pointer; }
+        .sp-standalone-app .sp-participant-link:not(:disabled):hover { color:var(--sa-cyan);text-decoration:underline; }
+        .sp-standalone-app .sp-participant-link:disabled { opacity:.65;cursor:default; }
+        .sp-standalone-app .sp-participant-link small { display:block;color:#9aa9bd;font-size:11px;margin-top:3px; }
         /* Samostatny hrac – samostatny vizualny system bez zasahu do klubovej casti */
         .sp-standalone-app {
           --sa-bg:#080f1d; --sa-card:#111d30; --sa-card2:#17263d;
