@@ -1529,7 +1529,30 @@ function App() {
           : 'Na turnaj si úspešne prihlásený.');
       }
 
+      // Úspech zobrazíme až po opätovnom načítaní a overení záznamu.
+      // Samotný návrat bez chyby z INSERT/UPDATE nestačí ako potvrdenie registrácie.
       await Promise.all([loadRegistrations(), loadStandaloneData()]);
+      const { data: verifiedRegistration, error: verifyError } = await supabase
+        .from('tournament_registrations')
+        .select('id, tournament_id, player_id, status')
+        .eq('tournament_id', tournament.id)
+        .eq('player_id', playerId)
+        .in('status', ['registered', 'confirmed', 'waitlist'])
+        .maybeSingle();
+      if (verifyError) throw verifyError;
+      if (!verifiedRegistration) {
+        throw new Error('Databáza nepotvrdila tvoju prihlášku. Prihlásenie nebolo dokončené.');
+      }
+      setRegistrations(current => {
+        const withoutOld = current.filter(row =>
+          !(String(row.tournament_id) === String(tournament.id) &&
+            String(row.player_id) === String(playerId))
+        );
+        return [...withoutOld, verifiedRegistration];
+      });
+      setMessage(verifiedRegistration.status === 'waitlist'
+        ? 'Turnaj je plný. Si na čakacej listine.'
+        : 'Databáza potvrdila: si prihlásený na turnaj.');
     } catch (error) {
       setMessage('Prihlásenie sa nepodarilo: ' + (error?.message || 'Neznáma chyba'));
     } finally {
