@@ -1430,135 +1430,48 @@ function App() {
         return;
       }
 
-      // Klubovú RPC registráciu použijeme iba vtedy, keď má účet
-      // skutočne aktívne členstvo v klube hráča. Staré/neaktívne klubové
-      // prepojenie nesmie zablokovať samostatného hráča bez klubu.
-      let hasActiveClubMembership = false;
-      if (linkedPlayer?.id === playerId && linkedPlayer.club_id) {
-        const { data: membership, error: membershipError } = await supabase
-          .from('club_members')
-          .select('id')
-          .eq('user_id', session.user.id)
-          .eq('club_id', linkedPlayer.club_id)
-          .is('left_at', null)
-          .limit(1)
-          .maybeSingle();
-        if (membershipError) throw membershipError;
-        hasActiveClubMembership = Boolean(membership?.id);
+      // Registráciu vždy vykoná databázová RPC funkcia. Tá sama overí
+      // vlastníctvo hráčskeho profilu a kapacitu turnaja. Nepoužívame
+      // priamy INSERT z klienta ani následnú SELECT kontrolu cez RLS,
+      // ktorá môže skryť úspešne vytvorený záznam.
+      const { data: registrationResult, error: registrationError } = await supabase.rpc(
+        'sp_register_for_tournament',
+        { p_tournament_id: tournament.id }
+      );
+      if (registrationError) throw registrationError;
+
+      const rpcResult = Array.isArray(registrationResult)
+        ? registrationResult[0]
+        : registrationResult;
+      if (!rpcResult || rpcResult.success !== true) {
+        throw new Error(rpcResult?.message || 'Databáza nepotvrdila registráciu.');
       }
 
-      if (hasActiveClubMembership) {
-        const { data, error } = await supabase.rpc('sp_register_for_tournament', {
-          p_tournament_id: tournament.id,
-        });
-        if (error) {
-          // Staršia RPC môže odmietnuť účet, hoci máme overený hráčsky profil
-          // a aktívne členstvo. V takom prípade použijeme bezpečný priamy zápis.
-          const linkError = /prepojen|aktívnym hráčom klubu|active.*club.*player|linked.*player/i.test(error.message || '');
-          if (!linkError) throw error;
-          const { count, error: countError } = await supabase
-            .from('tournament_registrations')
-            .select('id', { count: 'exact', head: true })
-            .eq('tournament_id', tournament.id)
-            .in('status', ['registered', 'confirmed']);
-          if (countError) throw countError;
-          const full = tournament.max_players != null && (count || 0) >= Number(tournament.max_players);
-          const nextStatus = full ? 'waitlist' : 'confirmed';
-          const { data: existing, error: existingError } = await supabase
-            .from('tournament_registrations')
-            .select('id, status')
-            .eq('tournament_id', tournament.id)
-            .eq('player_id', playerId)
-            .maybeSingle();
-          if (existingError) throw existingError;
-          if (existing && ['registered', 'confirmed', 'waitlist'].includes(existing.status)) {
-            setMessage('Na tento turnaj už máš aktívnu prihlášku.');
-            return;
-          }
-          const writeResult = existing
-            ? await supabase.from('tournament_registrations')
-                .update({ status: nextStatus, updated_at: new Date().toISOString() })
-                .eq('id', existing.id)
-            : await supabase.from('tournament_registrations').insert({
-                tournament_id: tournament.id,
-                player_id: playerId,
-                status: nextStatus,
-              });
-          if (writeResult.error) throw writeResult.error;
-          setMessage(full
-            ? 'Turnaj je plný. Bol si zaradený na čakaciu listinu.'
-            : 'Na turnaj si úspešne prihlásený.');
-        } else {
-          const result = Array.isArray(data) ? data[0] : data;
-          setMessage(result?.message || (result?.status === 'waitlist'
-            ? 'Turnaj je plný. Bol si zaradený na čakaciu listinu.'
-            : 'Na turnaj si úspešne prihlásený.'));
-        }
-      } else {
-        const { count, error: countError } = await supabase
-          .from('tournament_registrations')
-          .select('id', { count: 'exact', head: true })
-          .eq('tournament_id', tournament.id)
-          .in('status', ['registered', 'confirmed']);
-        if (countError) throw countError;
-        const full = tournament.max_players != null && (count || 0) >= Number(tournament.max_players);
-        const nextStatus = full ? 'waitlist' : 'confirmed';
+      const registeredPlayerId = rpcResult.player_id || playerId;
+      const registeredStatus = rpcResult.status || 'confirmed';
+      const localRegistration = {
+        id: rpcResult.registration_id || `local-${tournament.id}-${registeredPlayerId}`,
+        tournament_id: tournament.id,
+        player_id: registeredPlayerId,
+        status: registeredStatus,
+        registered_at: new Date().toISOString(),
+        group_id: null,
+      };
 
-        // Unique constraint povoľuje iba jeden riadok hráč + turnaj.
-        // Ak už existuje zrušená prihláška, obnovíme ju namiesto INSERT,
-        // ktorý by na iPhone aj Androide skončil chybou duplicate key.
-        const { data: existing, error: existingError } = await supabase
-          .from('tournament_registrations')
-          .select('id, status')
-          .eq('tournament_id', tournament.id)
-          .eq('player_id', playerId)
-          .maybeSingle();
-        if (existingError) throw existingError;
-
-        if (existing && ['registered', 'confirmed', 'waitlist'].includes(existing.status)) {
-          setMessage('Na tento turnaj už máš aktívnu prihlášku.');
-          return;
-        }
-
-        const result = existing
-          ? await supabase.from('tournament_registrations')
-              .update({ status: nextStatus, updated_at: new Date().toISOString() })
-              .eq('id', existing.id)
-          : await supabase.from('tournament_registrations').insert({
-              tournament_id: tournament.id,
-              player_id: playerId,
-              status: nextStatus,
-            });
-        if (result.error) throw result.error;
-        setMessage(full
-          ? 'Turnaj je plný. Bol si zaradený na čakaciu listinu.'
-          : 'Na turnaj si úspešne prihlásený.');
-      }
-
-      // Úspech zobrazíme až po opätovnom načítaní a overení záznamu.
-      // Samotný návrat bez chyby z INSERT/UPDATE nestačí ako potvrdenie registrácie.
-      await Promise.all([loadRegistrations(), loadStandaloneData()]);
-      const { data: verifiedRegistration, error: verifyError } = await supabase
-        .from('tournament_registrations')
-        .select('id, tournament_id, player_id, status')
-        .eq('tournament_id', tournament.id)
-        .eq('player_id', playerId)
-        .in('status', ['registered', 'confirmed', 'waitlist'])
-        .maybeSingle();
-      if (verifyError) throw verifyError;
-      if (!verifiedRegistration) {
-        throw new Error('Databáza nepotvrdila tvoju prihlášku. Prihlásenie nebolo dokončené.');
-      }
-      setRegistrations(current => {
-        const withoutOld = current.filter(row =>
+      // Okamžite aktualizujeme rozhranie podľa potvrdenej odpovede RPC.
+      // Načítanie zoznamov je iba doplnkové; nesmie zmeniť úspech na chybu,
+      // ak RLS používateľovi skryje niektoré riadky.
+      setRegistrations(current => [
+        ...current.filter(row =>
           !(String(row.tournament_id) === String(tournament.id) &&
-            String(row.player_id) === String(playerId))
-        );
-        return [...withoutOld, verifiedRegistration];
-      });
-      setMessage(verifiedRegistration.status === 'waitlist'
+            String(row.player_id) === String(registeredPlayerId))
+        ),
+        localRegistration,
+      ]);
+      setMessage(rpcResult.message || (registeredStatus === 'waitlist'
         ? 'Turnaj je plný. Si na čakacej listine.'
-        : 'Databáza potvrdila: si prihlásený na turnaj.');
+        : 'Databáza potvrdila: si prihlásený na turnaj.'));
+      Promise.all([loadRegistrations(), loadStandaloneData()]).catch(() => {});
     } catch (error) {
       const isDuplicate = error?.code === '23505' ||
         /duplicate key|unique constraint/i.test(error?.message || '');
