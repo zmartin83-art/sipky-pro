@@ -143,6 +143,9 @@ function App() {
   const [headToHeadPlayer, setHeadToHeadPlayer] = useState(null);
   const [headToHeadMatches, setHeadToHeadMatches] = useState([]);
   const [headToHeadBusy, setHeadToHeadBusy] = useState(false);
+  const [selectedPlayerDetail, setSelectedPlayerDetail] = useState(null);
+  const [playerDetailMatches, setPlayerDetailMatches] = useState([]);
+  const [playerDetailBusy, setPlayerDetailBusy] = useState(false);
   const [standaloneBusy, setStandaloneBusy] = useState(false);
   const [standaloneView, setStandaloneView] = useState('profile');
   const [profileEditName, setProfileEditName] = useState('');
@@ -445,7 +448,7 @@ function App() {
       setRole((data.role || 'viewer').toLowerCase());
 
       await Promise.all([
-        loadPlayers(),
+        loadPlayers(data.club_id),
         loadTournaments(data.club_id),
       ]);
 
@@ -771,8 +774,7 @@ function App() {
     setStandalonePlayer(profile || null);
     setProfileEditName(profile?.name || '');
     setProfileEditNickname(profile?.nickname || '');
-    // Zoznam hráčov je spoločný pre klubových aj voľných hráčov.
-    await loadPlayers();
+    setPlayers(profile ? [profile] : []);
 
     const { data: publicTournaments, error: tournamentError } = await supabase
       .from('tournaments')
@@ -821,6 +823,48 @@ function App() {
     }
     await loadStandaloneMembershipData();
     await loadClubCreationData(profile?.id);
+  }
+
+  // Detail hráča je dostupný aj členom klubu. Vzájomné zápasy sa hľadajú
+  // podľa ID aktuálne prihláseného hráča, nie podľa klubovej príslušnosti.
+  async function openClubPlayerDetail(player) {
+    if (!player?.id) return;
+    setSelectedPlayerDetail(player);
+    setPlayerDetailMatches([]);
+    setPlayerDetailBusy(true);
+    setMessage('');
+
+    const userId = session?.user?.id;
+    const ownPlayer = (players || []).find(item =>
+      item.user_id === userId || item.auth_user_id === userId
+    ) || (standalonePlayer?.user_id === userId || standalonePlayer?.auth_user_id === userId
+      ? standalonePlayer : null);
+
+    if (!ownPlayer?.id) {
+      setMessage('Tvoj hráčsky profil nie je prepojený s účtom. Vzájomné zápasy preto nemožno určiť.');
+      setPlayerDetailBusy(false);
+      return;
+    }
+
+    if (ownPlayer.id === player.id) {
+      setPlayerDetailMatches([]);
+      setPlayerDetailBusy(false);
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from('matches')
+      .select('id, tournament_id, player1_id, player2_id, score1, score2, winner_id, status, round_number, match_number, tournaments(name, event_date)')
+      .or(`and(player1_id.eq.${ownPlayer.id},player2_id.eq.${player.id}),and(player1_id.eq.${player.id},player2_id.eq.${ownPlayer.id})`)
+      .in('status', ['completed', 'finished'])
+      .order('round_number', { ascending: false });
+
+    if (error) {
+      setMessage('Vzájomné zápasy sa nepodarilo načítať: ' + error.message);
+    } else {
+      setPlayerDetailMatches(data || []);
+    }
+    setPlayerDetailBusy(false);
   }
 
   async function openHeadToHead(player) {
@@ -973,17 +1017,17 @@ function App() {
     setRegistrationBusy(null);
   }
 
-  // Jednotný centrálny adresár hráčov pre všetkých používateľov platformy.
-  // Oprávnenia na úpravu hráčov zostávajú oddelené v canManagePlayers.
-  async function loadPlayers() {
+  async function loadPlayers(clubId = club?.id) {
+    if (!clubId) return;
+
     const { data, error } = await supabase
       .from('players')
       .select('id, club_id, name, nickname, active, user_id, auth_user_id')
+      .eq('club_id', clubId)
       .order('name');
 
     if (error) {
-      setMessage('Spoločný zoznam hráčov sa nepodarilo načítať. Skontroluj RLS SELECT oprávnenie pre verejné údaje hráčov: ' + error.message);
-      setPlayers([]);
+      setMessage('Chyba pri načítaní hráčov: ' + error.message);
     } else {
       setPlayers(data || []);
     }
@@ -2616,9 +2660,9 @@ function App() {
             <>
               <div className="sp-page-title">
                 <div>
-                  <span className="sp-kicker">CENTRÁLNA DATABÁZA ŠÍPKY PRO</span>
+                  <span className="sp-kicker">KLUBOVÁ EVIDENCIA</span>
                   <h1>Hráči</h1>
-                  <p>Spoločný zoznam všetkých hráčov Šípky Pro – klubových aj voľných.</p>
+                  <p>Správa hráčov klubu {club?.name || 'Sibírka'}.</p>
                 </div>
               </div>
 
@@ -2666,15 +2710,14 @@ function App() {
                     <div className="sp-player-info">
                       <strong>{p.name}</strong>
                       <small>{p.nickname || 'Bez prezývky'}</small>
-                      <small>{p.club_id ? 'Člen klubu' : 'Voľný hráč'}</small>
-                      <small className={(p.user_id || p.auth_user_id) ? 'sp-linked' : 'sp-unlinked'}>
-                        {(p.user_id || p.auth_user_id) ? 'Účet Šípky Pro prepojený' : 'Účet nie je prepojený'}
+                      <small className={p.user_id ? 'sp-linked' : 'sp-unlinked'}>
+                        {p.user_id ? 'Účet Šípky Pro prepojený' : 'Účet nie je prepojený'}
                       </small>
                     </div>
                     <span className={p.active ? 'sp-active' : 'sp-inactive'}>
                       {p.active ? 'Aktívny' : 'Neaktívny'}
                     </span>
-                    {(canManagePlayers && (isSuperAdmin || p.club_id === club?.id)) && (
+                    {canManagePlayers && (
                       <div className="sp-player-actions">
                         {!p.user_id && (
                           <button
@@ -2695,6 +2738,21 @@ function App() {
                 ))}
                 {!filteredPlayers.length && <p className="sp-empty">Nenašli sa žiadni hráči.</p>}
               </div>
+
+              {selectedPlayerDetail && (
+                <div className="sp-panel" style={{ marginTop: 20 }}>
+                  <div className="sp-page-title" style={{ marginBottom: 12 }}>
+                    <div><span className="sp-kicker">DETAIL HRÁČA</span><h2>{selectedPlayerDetail.name}</h2><p>{selectedPlayerDetail.nickname || 'Bez prezývky'}</p></div>
+                    <button className="sp-outline" onClick={() => { setSelectedPlayerDetail(null); setPlayerDetailMatches([]); }}>Zavrieť</button>
+                  </div>
+                  <h3>Vzájomné zápasy s tebou</h3>
+                  {playerDetailBusy ? <p className="sp-empty">Načítavam vzájomné zápasy…</p> : playerDetailMatches.length ? playerDetailMatches.map(match => {
+                    const mine = (players || []).find(item => item.user_id === session?.user?.id || item.auth_user_id === session?.user?.id) || standalonePlayer;
+                    const mineWon = mine && match.winner_id === mine.id;
+                    return <div className="sp-list-row" key={match.id}><div><strong>{match.tournaments?.name || 'Zápas'}</strong><small>{match.tournaments?.event_date ? new Date(match.tournaments.event_date).toLocaleDateString('sk-SK') : `Kolo ${match.round_number || '—'}`}</small></div><strong>{match.score1 ?? 0} : {match.score2 ?? 0}</strong><span>{mineWon ? 'Výhra' : match.winner_id ? 'Prehra' : 'Bez víťaza'}</span></div>;
+                  }) : <p className="sp-empty">Zatiaľ nemáte evidované žiadne spoločné ukončené zápasy.</p>}
+                </div>
+              )}
 
               {canManagePlayers && <div className="sp-panel" style={{marginTop:20}}>
                 <h2>Žiadosti o členstvo</h2>
