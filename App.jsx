@@ -138,7 +138,6 @@ function App() {
   const [registrationBusy, setRegistrationBusy] = useState(null);
   const [linkingPlayer, setLinkingPlayer] = useState(null);
   const [standalonePlayer, setStandalonePlayer] = useState(null);
-  const [selectedPlayerDetail, setSelectedPlayerDetail] = useState(null);
   const [standaloneMatches, setStandaloneMatches] = useState([]);
   const [standaloneParticipants, setStandaloneParticipants] = useState({});
   const [headToHeadPlayer, setHeadToHeadPlayer] = useState(null);
@@ -862,9 +861,9 @@ function App() {
       setStandalonePlayer(data);
       setProfileEditName(data.name || '');
       setProfileEditNickname(data.nickname || '');
+      setPlayers([data]);
       setMessage('Hráčsky profil bol vytvorený. Môžeš sa prihlasovať na otvorené turnaje.');
       await loadStandaloneData();
-      await loadPlayers();
     }
     setStandaloneBusy(false);
   }
@@ -972,12 +971,6 @@ function App() {
     if (error) setMessage('Odhlásenie sa nepodarilo: ' + error.message);
     else { setMessage('Z turnaja si bol odhlásený.'); await loadStandaloneData(); }
     setRegistrationBusy(null);
-  }
-
-  // Otvorenie jednotného verejného profilu hráča z centrálneho adresára.
-  function openClubPlayerDetail(player) {
-    if (!player?.id) return;
-    setSelectedPlayerDetail(player);
   }
 
   // Jednotný centrálny adresár hráčov pre všetkých používateľov platformy.
@@ -2683,7 +2676,7 @@ function App() {
                     </span>
                     {(canManagePlayers && (isSuperAdmin || p.club_id === club?.id)) && (
                       <div className="sp-player-actions">
-                        {!(p.user_id || p.auth_user_id) && (
+                        {!p.user_id && (
                           <button
                             className="sp-outline"
                             disabled={linkingPlayer === p.id}
@@ -3606,29 +3599,6 @@ function App() {
         </div>
       )}
 
-      {selectedPlayerDetail && (
-        <div className="sp-modal-backdrop" onClick={() => setSelectedPlayerDetail(null)} role="presentation">
-          <section className="sp-modal" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Profil hráča">
-            <div className="sp-modal-header">
-              <div>
-                <span className="sp-kicker">HRÁČSKY PROFIL</span>
-                <h2>{selectedPlayerDetail.name || 'Hráč'}</h2>
-              </div>
-              <button className="sp-icon-btn" onClick={() => setSelectedPlayerDetail(null)} aria-label="Zavrieť profil"><X size={18} /></button>
-            </div>
-            <div className="sp-player-profile-summary">
-              <div className="sp-avatar">{selectedPlayerDetail.name?.[0]?.toUpperCase() || 'H'}</div>
-              <div>
-                <strong>{selectedPlayerDetail.nickname || 'Bez prezývky'}</strong>
-                <p>{selectedPlayerDetail.club_id ? 'Člen klubu Šípky Pro' : 'Voľný hráč'}</p>
-                <small>{selectedPlayerDetail.active ? 'Aktívny hráč' : 'Neaktívny hráč'}</small>
-              </div>
-            </div>
-            <p className="sp-muted">Tento profil má rovnaké zobrazenie pre klubových aj voľných hráčov.</p>
-          </section>
-        </div>
-      )}
-
       <style>{`
         :root {
           --navy:#0b1425;
@@ -4223,21 +4193,6 @@ function App() {
           font-size:12px;
           line-height:1.5;
         }
-        .sp-modal-backdrop {
-          position:fixed; inset:0; z-index:100; display:grid; place-items:center;
-          padding:18px; background:rgba(3,10,20,.78); backdrop-filter:blur(5px);
-        }
-        .sp-modal {
-          width:min(100%,520px); padding:22px; border:1px solid var(--border, #34445b);
-          border-radius:18px; background:var(--panel, #142238); color:var(--text, #fff);
-          box-shadow:0 24px 80px rgba(0,0,0,.4);
-        }
-        .sp-modal-header { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; }
-        .sp-modal-header h2 { margin:6px 0 0; }
-        .sp-player-profile-summary { display:flex; align-items:center; gap:14px; margin:22px 0; }
-        .sp-player-profile-summary p { margin:5px 0; }
-        .sp-player-profile-summary small,.sp-muted { color:var(--muted, #aab6c8); }
-
         .sp-loading {
           min-height:100vh;
           background:var(--navy);
