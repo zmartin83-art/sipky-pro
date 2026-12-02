@@ -1372,6 +1372,7 @@ function App() {
   }
 
   async function registerForTournament(tournament) {
+    if (!tournament?.id) return;
     if (tournament?.settings?.registration_closed) {
       setMessage('Prihlasovanie na tento turnaj už bolo uzavreté.');
       return;
@@ -1381,35 +1382,92 @@ function App() {
       return;
     }
 
-    const linkedPlayer = players.find(
-      p => (p.user_id === session.user.id || p.auth_user_id === session.user.id) && p.active
-    );
-
-    if (!linkedPlayer) {
-      setMessage('Tvoj účet zatiaľ nie je prepojený s aktívnym hráčskym profilom v tomto klube. Kontaktuj administrátora klubu.');
-      return;
-    }
-
     setRegistrationBusy(tournament.id);
-
-    const { data, error } = await supabase.rpc('sp_register_for_tournament', {
-      p_tournament_id: tournament.id,
-    });
-
-    if (error) {
-      setMessage('Prihlásenie sa nepodarilo: ' + error.message);
-    } else {
-      const result = Array.isArray(data) ? data[0] : data;
-      setMessage(
-        result?.message ||
-        (result?.status === 'waitlist'
-          ? 'Turnaj je plný. Bol si zaradený na čakaciu listinu.'
-          : 'Na turnaj si úspešne prihlásený.')
+    setMessage('');
+    try {
+      // Najprv použijeme hráča prepojeného s klubom. Ak účet nemá klubové
+      // prepojenie, vyhľadáme jeho samostatný hráčsky profil bez klubu.
+      const linkedPlayer = players.find(p =>
+        p.active && (p.user_id === session.user.id || p.auth_user_id === session.user.id)
       );
-      await loadRegistrations();
-    }
+      let playerId = linkedPlayer?.id || standalonePlayer?.id || null;
 
-    setRegistrationBusy(null);
+      if (!playerId) {
+        const { data: freePlayer, error: profileError } = await supabase
+          .from('players')
+          .select('id, club_id, active, user_id, auth_user_id')
+          .or(`user_id.eq.${session.user.id},auth_user_id.eq.${session.user.id}`)
+          .is('club_id', null)
+          .eq('active', true)
+          .limit(1)
+          .maybeSingle();
+        if (profileError) throw profileError;
+        playerId = freePlayer?.id || null;
+        if (freePlayer) setStandalonePlayer(freePlayer);
+      }
+
+      if (!playerId) {
+        setMessage('Tento účet nemá vytvorený hráčsky profil. Otvor Môj profil a najskôr ho vytvor.');
+        return;
+      }
+
+      // Na klubové registrácie používame serverovú RPC funkciu.
+      if (linkedPlayer?.id === playerId && linkedPlayer.club_id) {
+        const { data, error } = await supabase.rpc('sp_register_for_tournament', {
+          p_tournament_id: tournament.id,
+        });
+        if (error) throw error;
+        const result = Array.isArray(data) ? data[0] : data;
+        setMessage(result?.message || (result?.status === 'waitlist'
+          ? 'Turnaj je plný. Bol si zaradený na čakaciu listinu.'
+          : 'Na turnaj si úspešne prihlásený.'));
+      } else {
+        const { count, error: countError } = await supabase
+          .from('tournament_registrations')
+          .select('id', { count: 'exact', head: true })
+          .eq('tournament_id', tournament.id)
+          .in('status', ['registered', 'confirmed']);
+        if (countError) throw countError;
+        const full = tournament.max_players != null && (count || 0) >= Number(tournament.max_players);
+        const nextStatus = full ? 'waitlist' : 'confirmed';
+
+        // Unique constraint povoľuje iba jeden riadok hráč + turnaj.
+        // Ak už existuje zrušená prihláška, obnovíme ju namiesto INSERT,
+        // ktorý by na iPhone aj Androide skončil chybou duplicate key.
+        const { data: existing, error: existingError } = await supabase
+          .from('tournament_registrations')
+          .select('id, status')
+          .eq('tournament_id', tournament.id)
+          .eq('player_id', playerId)
+          .maybeSingle();
+        if (existingError) throw existingError;
+
+        if (existing && ['registered', 'confirmed', 'waitlist'].includes(existing.status)) {
+          setMessage('Na tento turnaj už máš aktívnu prihlášku.');
+          return;
+        }
+
+        const result = existing
+          ? await supabase.from('tournament_registrations')
+              .update({ status: nextStatus, updated_at: new Date().toISOString() })
+              .eq('id', existing.id)
+          : await supabase.from('tournament_registrations').insert({
+              tournament_id: tournament.id,
+              player_id: playerId,
+              status: nextStatus,
+            });
+        if (result.error) throw result.error;
+        setMessage(full
+          ? 'Turnaj je plný. Bol si zaradený na čakaciu listinu.'
+          : 'Na turnaj si úspešne prihlásený.');
+      }
+
+      await Promise.all([loadRegistrations(), loadStandaloneData()]);
+    } catch (error) {
+      setMessage('Prihlásenie sa nepodarilo: ' + (error?.message || 'Neznáma chyba'));
+    } finally {
+      setRegistrationBusy(null);
+    }
   }
 
   async function cancelTournamentRegistration(tournament) {
@@ -3050,15 +3108,13 @@ function App() {
                         {!myRegistration && isOpen && (
                           <button
                             className="sp-primary sp-register-button"
-                            disabled={isBusy || !linkedPlayer}
+                            disabled={isBusy}
                             onClick={() => registerForTournament(t)}
                           >
                             <UserPlus size={17} />
                             {isBusy
                               ? 'Spracúvam…'
-                              : !linkedPlayer
-                                ? 'Najskôr prepoj hráčsky účet'
-                                : full
+                              : full
                                   ? 'Prihlásiť sa na čakaciu listinu'
                                   : 'Prihlásiť sa na turnaj'}
                           </button>
