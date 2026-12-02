@@ -1411,8 +1411,24 @@ function App() {
         return;
       }
 
-      // Na klubové registrácie používame serverovú RPC funkciu.
+      // Klubovú RPC registráciu použijeme iba vtedy, keď má účet
+      // skutočne aktívne členstvo v klube hráča. Staré/neaktívne klubové
+      // prepojenie nesmie zablokovať samostatného hráča bez klubu.
+      let hasActiveClubMembership = false;
       if (linkedPlayer?.id === playerId && linkedPlayer.club_id) {
+        const { data: membership, error: membershipError } = await supabase
+          .from('club_members')
+          .select('id')
+          .eq('user_id', session.user.id)
+          .eq('club_id', linkedPlayer.club_id)
+          .is('left_at', null)
+          .limit(1)
+          .maybeSingle();
+        if (membershipError) throw membershipError;
+        hasActiveClubMembership = Boolean(membership?.id);
+      }
+
+      if (hasActiveClubMembership) {
         const { data, error } = await supabase.rpc('sp_register_for_tournament', {
           p_tournament_id: tournament.id,
         });
