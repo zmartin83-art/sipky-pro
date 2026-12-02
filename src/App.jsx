@@ -839,7 +839,13 @@ function App() {
         .eq('player_id', profile.id)
         .in('status', ['registered', 'confirmed', 'waitlist']);
       if (regError) setMessage('Tvoje turnajové prihlášky sa nepodarilo načítať: ' + regError.message);
-      setRegistrations(myRegs || []);
+      setRegistrations(current => {
+        const merged = new Map();
+        [...current, ...(myRegs || [])].forEach(row =>
+          merged.set(`${row.tournament_id}:${row.player_id}`, row)
+        );
+        return [...merged.values()];
+      });
 
       const { data: matches, error: matchError } = await supabase
         .from('matches')
@@ -3241,7 +3247,17 @@ function App() {
                             <ol>
                               {waiting.map((r, index) => (
                                 <li key={r.id}>
-                                  <span>{index + 1}. {r.players?.name || 'Hráč'}</span>
+                                  <button
+                                    type="button"
+                                    className="sp-player-name-link"
+                                    onClick={() => setSelectedPlayerDetail({
+                                      player_id: r.player_id,
+                                      name: r.players?.name || 'Hráč',
+                                      nickname: r.players?.nickname || null,
+                                    })}
+                                  >
+                                    {index + 1}. {r.players?.name || 'Hráč'}
+                                  </button>
                                   {r.players?.nickname && <small>{r.players.nickname}</small>}
                                 </li>
                               ))}
