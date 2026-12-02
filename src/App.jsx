@@ -1001,14 +1001,51 @@ function App() {
     }
 
     setRegistrationBusy(tournament.id);
+    try {
+      // Najprv overíme existujúcu prihlášku priamo v databáze.
+      // Predchádza to opakovanému INSERT-u pri pomalom načítaní zoznamu prihlášok.
+      const { data: existing, error: existingError } = await supabase
+        .from('tournament_registrations')
+        .select('id, status')
+        .eq('tournament_id', tournament.id)
+        .eq('player_id', linkedPlayer.id)
+        .maybeSingle();
 
-    const { data, error } = await supabase.rpc('sp_register_for_tournament', {
-      p_tournament_id: tournament.id,
-    });
+      if (existingError) throw existingError;
 
-    if (error) {
-      setMessage('Prihlásenie sa nepodarilo: ' + error.message);
-    } else {
+      if (existing && ['registered', 'confirmed', 'waitlist'].includes(existing.status)) {
+        setMessage(existing.status === 'waitlist'
+          ? 'Na tento turnaj už čakáš na čakacej listine.'
+          : 'Na tento turnaj už si prihlásený.');
+        await loadRegistrations();
+        return;
+      }
+
+      const { data, error } = await supabase.rpc('sp_register_for_tournament', {
+        p_tournament_id: tournament.id,
+      });
+
+      if (error) {
+        // Ak databáza vráti unique violation, záznam už existuje.
+        // Obnovíme prihlášky a používateľovi zobrazíme správny stav.
+        if (error.code === '23505' || /tournament_registrations_unique_player|duplicate key/i.test(error.message || '')) {
+          const { data: current } = await supabase
+            .from('tournament_registrations')
+            .select('id, status')
+            .eq('tournament_id', tournament.id)
+            .eq('player_id', linkedPlayer.id)
+            .maybeSingle();
+          if (current && ['registered', 'confirmed', 'waitlist'].includes(current.status)) {
+            setMessage(current.status === 'waitlist'
+              ? 'Na tento turnaj už čakáš na čakacej listine.'
+              : 'Na tento turnaj už si prihlásený.');
+            await loadRegistrations();
+            return;
+          }
+        }
+        throw error;
+      }
+
       const result = Array.isArray(data) ? data[0] : data;
       setMessage(
         result?.message ||
@@ -1017,9 +1054,11 @@ function App() {
           : 'Na turnaj si úspešne prihlásený.')
       );
       await loadRegistrations();
+    } catch (error) {
+      setMessage('Prihlásenie sa nepodarilo: ' + (error?.message || 'Neznáma chyba'));
+    } finally {
+      setRegistrationBusy(null);
     }
-
-    setRegistrationBusy(null);
   }
 
   async function cancelTournamentRegistration(tournament) {
