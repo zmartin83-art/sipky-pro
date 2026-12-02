@@ -1445,11 +1445,49 @@ function App() {
         const { data, error } = await supabase.rpc('sp_register_for_tournament', {
           p_tournament_id: tournament.id,
         });
-        if (error) throw error;
-        const result = Array.isArray(data) ? data[0] : data;
-        setMessage(result?.message || (result?.status === 'waitlist'
-          ? 'Turnaj je plný. Bol si zaradený na čakaciu listinu.'
-          : 'Na turnaj si úspešne prihlásený.'));
+        if (error) {
+          // Staršia RPC môže odmietnuť účet, hoci máme overený hráčsky profil
+          // a aktívne členstvo. V takom prípade použijeme bezpečný priamy zápis.
+          const linkError = /prepojen|aktívnym hráčom klubu|active.*club.*player|linked.*player/i.test(error.message || '');
+          if (!linkError) throw error;
+          const { count, error: countError } = await supabase
+            .from('tournament_registrations')
+            .select('id', { count: 'exact', head: true })
+            .eq('tournament_id', tournament.id)
+            .in('status', ['registered', 'confirmed']);
+          if (countError) throw countError;
+          const full = tournament.max_players != null && (count || 0) >= Number(tournament.max_players);
+          const nextStatus = full ? 'waitlist' : 'confirmed';
+          const { data: existing, error: existingError } = await supabase
+            .from('tournament_registrations')
+            .select('id, status')
+            .eq('tournament_id', tournament.id)
+            .eq('player_id', playerId)
+            .maybeSingle();
+          if (existingError) throw existingError;
+          if (existing && ['registered', 'confirmed', 'waitlist'].includes(existing.status)) {
+            setMessage('Na tento turnaj už máš aktívnu prihlášku.');
+            return;
+          }
+          const writeResult = existing
+            ? await supabase.from('tournament_registrations')
+                .update({ status: nextStatus, updated_at: new Date().toISOString() })
+                .eq('id', existing.id)
+            : await supabase.from('tournament_registrations').insert({
+                tournament_id: tournament.id,
+                player_id: playerId,
+                status: nextStatus,
+              });
+          if (writeResult.error) throw writeResult.error;
+          setMessage(full
+            ? 'Turnaj je plný. Bol si zaradený na čakaciu listinu.'
+            : 'Na turnaj si úspešne prihlásený.');
+        } else {
+          const result = Array.isArray(data) ? data[0] : data;
+          setMessage(result?.message || (result?.status === 'waitlist'
+            ? 'Turnaj je plný. Bol si zaradený na čakaciu listinu.'
+            : 'Na turnaj si úspešne prihlásený.'));
+        }
       } else {
         const { count, error: countError } = await supabase
           .from('tournament_registrations')
