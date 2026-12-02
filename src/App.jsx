@@ -450,6 +450,13 @@ function App() {
       ]);
 
       await loadRegistrations(data.club_id);
+
+      // Bežný hráč používa rovnaké osobné hráčske centrum na Androide aj iPhone,
+      // aj keď je zároveň členom klubu. Klubová správa zostáva pre admin/owner/organizer.
+      if (!isSuperAdmin && !['admin', 'owner', 'organizer'].includes(String(data.role || '').toLowerCase())) {
+        await loadStandaloneData();
+      }
+
       if (['admin', 'owner'].includes(String(data.role || '').toLowerCase())) {
         await loadClubMembershipRequests(data.club_id);
       } else {
