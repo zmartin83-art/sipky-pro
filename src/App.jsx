@@ -797,7 +797,39 @@ function App() {
         }
         return [tournament.id, data || []];
       }));
-      setStandaloneParticipants(Object.fromEntries(participantEntries));
+      const participantsByTournament = Object.fromEntries(participantEntries);
+      setStandaloneParticipants(participantsByTournament);
+
+      // Verejný zoznam účastníkov sa používa aj v hráčskom rozhraní.
+      // Zjednotíme odpoveď RPC do rovnakého tvaru ako klubové registrácie.
+      const publicRegistrationRows = (publicTournaments || []).flatMap(tournament =>
+        (participantsByTournament[tournament.id] || []).map((participant, index) => {
+          const playerId = participant.player_id || participant.id;
+          return {
+            id: participant.registration_id || participant.id || `public-${tournament.id}-${playerId || index}`,
+            tournament_id: tournament.id,
+            player_id: playerId,
+            group_id: participant.group_id || null,
+            status: participant.status || 'confirmed',
+            registered_at: participant.registered_at || null,
+            players: {
+              id: playerId,
+              name: participant.name || participant.player_name || participant.full_name || 'Hráč',
+              nickname: participant.nickname || participant.player_nickname || null,
+            },
+          };
+        }).filter(row => row.player_id)
+      );
+      setRegistrations(current => {
+        const ownRows = current.filter(row =>
+          !publicTournaments?.some(t => String(t.id) === String(row.tournament_id))
+        );
+        const merged = new Map();
+        [...publicRegistrationRows, ...ownRows].forEach(row =>
+          merged.set(`${row.tournament_id}:${row.player_id}`, row)
+        );
+        return [...merged.values()];
+      });
     }
 
     if (profile?.id) {
@@ -3165,8 +3197,33 @@ function App() {
                             <ol>
                               {confirmed.map((r, index) => (
                                 <li key={r.id}>
-                                  <span>{index + 1}. {r.players?.name || 'Hráč'}</span>
+                                  <button
+                                    type="button"
+                                    className="sp-player-name-link"
+                                    onClick={() => {
+                                      const participant = {
+                                        player_id: r.player_id,
+                                        name: r.players?.name || 'Hráč',
+                                        nickname: r.players?.nickname || null,
+                                      };
+                                      setSelectedPlayerDetail(participant);
+                                    }}
+                                  >
+                                    {index + 1}. {r.players?.name || 'Hráč'}
+                                  </button>
                                   {r.players?.nickname && <small>{r.players.nickname}</small>}
+                                  <button
+                                    type="button"
+                                    className="sp-outline sp-head-to-head-link"
+                                    disabled={!standalonePlayer?.id || String(standalonePlayer.id) === String(r.player_id)}
+                                    onClick={() => openHeadToHead({
+                                      player_id: r.player_id,
+                                      name: r.players?.name || 'Hráč',
+                                      nickname: r.players?.nickname || null,
+                                    })}
+                                  >
+                                    Vzájomné zápasy
+                                  </button>
                                 </li>
                               ))}
                             </ol>
@@ -3678,6 +3735,51 @@ function App() {
         </div>
       )}
 
+      {headToHeadPlayer && (
+        <div className="sp-modal-backdrop" onClick={() => setHeadToHeadPlayer(null)} role="presentation">
+          <section className="sp-modal" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Vzájomné zápasy">
+            <div className="sp-modal-header">
+              <div>
+                <span className="sp-kicker">HRÁČSKA ŠTATISTIKA</span>
+                <h2>Vzájomné zápasy</h2>
+                <p className="sp-muted">Ty a {headToHeadPlayer.name || headToHeadPlayer.nickname || 'hráč'}</p>
+              </div>
+              <button className="sp-icon-btn" onClick={() => setHeadToHeadPlayer(null)} aria-label="Zavrieť"><X size={18} /></button>
+            </div>
+            {headToHeadBusy ? (
+              <p className="sp-empty">Načítavam vzájomné zápasy…</p>
+            ) : headToHeadMatches.length ? (
+              <>
+                <div className="sp-registration-summary">
+                  <div><strong>{headToHeadMatches.length}</strong><span>Odohraných zápasov</span></div>
+                  <div><strong>{headToHeadMatches.filter(m => String(m.winner_id) === String(standalonePlayer?.id)).length}</strong><span>Tvoje výhry</span></div>
+                  <div><strong>{headToHeadMatches.filter(m => String(m.winner_id) === String(headToHeadPlayer.player_id)).length}</strong><span>Výhry súpera</span></div>
+                </div>
+                <div className="sp-registered-list">
+                  {headToHeadMatches.map(match => {
+                    const mineIsFirst = String(match.player1_id) === String(standalonePlayer?.id);
+                    const myScore = mineIsFirst ? match.score1 : match.score2;
+                    const opponentScore = mineIsFirst ? match.score2 : match.score1;
+                    const iWon = String(match.winner_id) === String(standalonePlayer?.id);
+                    return (
+                      <div className="sp-list-row" key={match.id}>
+                        <div>
+                          <strong>{match.tournaments?.name || 'Zápas'}</strong>
+                          <small>{match.tournaments?.event_date || 'Dátum neuvedený'} · Kolo {match.round_number || '—'}</small>
+                        </div>
+                        <strong>{myScore ?? 0} : {opponentScore ?? 0} · {iWon ? 'Výhra' : 'Prehra'}</strong>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            ) : (
+              <p className="sp-empty">Zatiaľ nemáte evidovaný žiadny vzájomný dokončený zápas.</p>
+            )}
+          </section>
+        </div>
+      )}
+
       {selectedPlayerDetail && (
         <div className="sp-modal-backdrop" onClick={() => setSelectedPlayerDetail(null)} role="presentation">
           <section className="sp-modal" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Profil hráča">
@@ -3723,6 +3825,11 @@ function App() {
         button,input,select { font:inherit; }
         button { cursor:pointer; }
 
+        .sp-player-name-link {
+          border:0;background:transparent;color:var(--gold2);padding:4px 0;
+          text-align:left;font-weight:700;text-decoration:underline;text-underline-offset:3px;
+        }
+        .sp-head-to-head-link { margin:4px 0 8px; padding:6px 10px; font-size:12px; }
         .sp-app {
           min-height:100vh;
           background:radial-gradient(ellipse at 75% 0%,#172944 0%,#0b1425 48%);
