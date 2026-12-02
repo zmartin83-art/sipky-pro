@@ -931,34 +931,47 @@ function App() {
       return;
     }
     setRegistrationBusy(tournament.id);
-    const already = registrations.find(r => r.tournament_id === tournament.id && ['registered', 'confirmed', 'waitlist'].includes(r.status));
-    if (already) {
-      setMessage('Na tento turnaj už máš aktívnu prihlášku.');
-      setRegistrationBusy(null);
-      return;
-    }
-    const { count, error: countError } = await supabase
-      .from('tournament_registrations')
-      .select('id', { count: 'exact', head: true })
-      .eq('tournament_id', tournament.id)
-      .in('status', ['registered', 'confirmed']);
-    if (countError) {
-      setMessage('Kapacitu turnaja sa nepodarilo overiť: ' + countError.message);
-      setRegistrationBusy(null);
-      return;
-    }
-    const full = tournament.max_players != null && (count || 0) >= Number(tournament.max_players);
-    const { error } = await supabase.from('tournament_registrations').insert({
-      tournament_id: tournament.id,
-      player_id: standalonePlayer.id,
-      status: full ? 'waitlist' : 'confirmed',
-    });
-    if (error) setMessage('Prihlásenie sa nepodarilo: ' + error.message);
-    else {
+    try {
+      const { count, error: countError } = await supabase
+        .from('tournament_registrations')
+        .select('id', { count: 'exact', head: true })
+        .eq('tournament_id', tournament.id)
+        .in('status', ['registered', 'confirmed']);
+      if (countError) throw countError;
+      const full = tournament.max_players != null && (count || 0) >= Number(tournament.max_players);
+      const nextStatus = full ? 'waitlist' : 'confirmed';
+
+      // Jedinečný kľúč hráč + turnaj platí aj pre zrušené prihlášky.
+      // Existujúci zrušený záznam preto obnovíme namiesto opätovného INSERT.
+      const { data: existing, error: existingError } = await supabase
+        .from('tournament_registrations')
+        .select('id, status')
+        .eq('tournament_id', tournament.id)
+        .eq('player_id', standalonePlayer.id)
+        .maybeSingle();
+      if (existingError) throw existingError;
+      if (existing && ['registered', 'confirmed', 'waitlist'].includes(existing.status)) {
+        setMessage('Na tento turnaj už máš aktívnu prihlášku.');
+        return;
+      }
+
+      const result = existing
+        ? await supabase.from('tournament_registrations')
+            .update({ status: nextStatus, updated_at: new Date().toISOString() })
+            .eq('id', existing.id)
+        : await supabase.from('tournament_registrations').insert({
+            tournament_id: tournament.id,
+            player_id: standalonePlayer.id,
+            status: nextStatus,
+          });
+      if (result.error) throw result.error;
       setMessage(full ? 'Turnaj je plný. Zaradili sme ťa na čakaciu listinu.' : 'Na turnaj si úspešne prihlásený.');
       await loadStandaloneData();
+    } catch (error) {
+      setMessage('Prihlásenie sa nepodarilo: ' + (error?.message || 'Neznáma chyba'));
+    } finally {
+      setRegistrationBusy(null);
     }
-    setRegistrationBusy(null);
   }
 
   async function cancelStandaloneRegistration(tournament) {
