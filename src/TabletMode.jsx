@@ -772,13 +772,24 @@ function GuestFreePlay({ onClose }) {
       setNotice('Pre voľnú hru zadaj aspoň dvoch hráčov.');
       return;
     }
-    // Tabletová voľná hra používa lokálny zapisovač pre všetky režimy,
-    // aby mohlo hrať 2 až 8 hráčov bez obmedzenia na dvojicu LiveScore.
+    // X01 používa plnohodnotný zapisovač LiveScore, ktorý vyhodnocuje
+    // checkout, legy, sety, limit kôl aj rozstrel na stred.
+    // Tento režim je určený pre dvoch hráčov; Cricket podporuje až 8.
+    if (mode !== 'Cricket') {
+      if (clean.length !== 2) {
+        setNotice('Hra 301/501/701 s legmi a setmi je určená presne pre 2 hráčov. Uprav zoznam hráčov na dvoch.');
+        return;
+      }
+      setNotice('');
+      setLiveScoreStarted(true);
+      return;
+    }
+
     setPlayers(clean.map((name, i) => ({
       id: `${Date.now()}-${i}`,
       name,
       active: true,
-      score: STARTS[mode] || 0,
+      score: 0,
       marks: Object.fromEntries(CRICKET_TARGETS.map(t => [t, 0])),
       points: 0,
     })));
@@ -791,7 +802,7 @@ function GuestFreePlay({ onClose }) {
     setCheckoutType('single');
     setNotice('');
     setConfirmEnd(false);
-    setOpeningBullOffPending(openingBullOff);
+    setOpeningBullOffPending(false);
     setSetup(false);
   };
 
@@ -912,7 +923,7 @@ function GuestFreePlay({ onClose }) {
     <div style={{ display:'flex', justifyContent:'space-between', gap:12, alignItems:'center', flexWrap:'wrap' }}><div><div style={{ color:'#d9b45c', fontSize:12, fontWeight:900, letterSpacing:2 }}>ŠÍPKY PRO / VOĽNÁ HRA</div><h1 style={{ margin:'8px 0' }}>Hráči bez registrácie</h1><p style={{ color:'#9eacc1', margin:0 }}>Dočasná hra pre návštevníkov. Výsledky sa neukladajú. Mená hráčov sa uložia v tomto tablete.</p></div><button style={styles.button} onClick={onClose}>Späť na rozpis terča</button></div>
     <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(210px,1fr))', gap:14, marginTop:24 }}><label style={{ display:'grid', gap:8 }}>Herný režim<select style={styles.input} value={mode} onChange={e=>setMode(e.target.value)}><option value="301">301</option><option value="501">501</option><option value="701">701</option><option value="Cricket">Cricket</option></select></label>{mode !== 'Cricket' && <label style={{ display:'grid', gap:8 }}>Ukončenie hry<select style={styles.input} value={outRule} onChange={e=>setOutRule(e.target.value)}><option value="double">Double Out</option><option value="bull">Bull Out</option><option value="straight">Straight Out</option></select></label>}</div>
     {mode !== 'Cricket' && <section style={{ marginTop:18, padding:14, border:'1px solid #344963', borderRadius:12, background:'#0d192b' }}><h3 style={{ marginTop:0 }}>Nastavenie zápasu</h3><div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(145px,1fr))', gap:12 }}><label style={{ display:'grid', gap:6 }}>Legy na výhru<input type="number" min="1" max="15" style={styles.input} value={legsToWin} onChange={e=>setLegsToWin(Math.max(1,Math.min(15,Number(e.target.value)||1)))} /></label><label style={{ display:'grid', gap:6 }}>Limit kôl na hráča<input type="number" min="1" max="30" style={styles.input} value={maxRounds} onChange={e=>setMaxRounds(Math.max(1,Math.min(30,Number(e.target.value)||1)))} /></label><label style={{ display:'grid', gap:6 }}>Sety na výhru<input type="number" min="1" max="7" style={styles.input} value={setsToWin} onChange={e=>setSetsToWin(Math.max(1,Math.min(7,Number(e.target.value)||1)))} disabled={!setsEnabled} /></label><label style={{ display:'grid', gap:6 }}>Legy v jednom sete<input type="number" min="1" max="9" style={styles.input} value={legsPerSet} onChange={e=>setLegsPerSet(Math.max(1,Math.min(9,Number(e.target.value)||1)))} disabled={!setsEnabled} /></label></div><label style={{ display:'flex', alignItems:'center', gap:9, marginTop:12 }}><input type="checkbox" checked={setsEnabled} onChange={e=>setSetsEnabled(e.target.checked)} /> Hrať na sety</label><label style={{ display:'flex', alignItems:'center', gap:9, marginTop:10 }}><input type="checkbox" checked={openingBullOff} onChange={e=>setOpeningBullOff(e.target.checked)} /> Úvodný rozstrel na stred</label><p style={{ color:'#9eacc1', fontSize:13, marginBottom:0 }}>Po dosiahnutí limitu kôl (3 šípky v každom kole) rozhodne o legu rozstrel na stred.</p></section>}
-    <h3 style={{ marginTop:24 }}>Zoznam hráčov ({names.length}/8)</h3><p style={{ color:'#9eacc1', fontSize:13, marginTop:-8 }}>Mená zostanú uložené v tomto tablete aj po zatvorení hry. Výsledky zápasov sa neukladajú.</p><div style={{ display:'grid', gap:9 }}>{names.map((n,i)=><div key={i} style={{ display:'flex', gap:8 }}><input style={styles.input} value={n} onChange={e=>rename(i,e.target.value)} placeholder={`Meno hráča ${i+1}`} /><button style={styles.button} onClick={()=>removeName(i)}>Odstrániť</button></div>)}</div>
+    <h3 style={{ marginTop:24 }}>Zoznam hráčov ({names.length}/8)</h3><p style={{ color:'#9eacc1', fontSize:13, marginTop:-8 }}>Mená zostanú uložené v tomto tablete aj po zatvorení hry. Výsledky zápasov sa neukladajú. Režim 301/501/701 používa legy a sety pre presne dvoch hráčov; Cricket podporuje 2 až 8 hráčov.</p><div style={{ display:'grid', gap:9 }}>{names.map((n,i)=><div key={i} style={{ display:'flex', gap:8 }}><input style={styles.input} value={n} onChange={e=>rename(i,e.target.value)} placeholder={`Meno hráča ${i+1}`} /><button style={styles.button} onClick={()=>removeName(i)}>Odstrániť</button></div>)}</div>
     {names.length<8 && <div style={{ display:'flex', gap:8, marginTop:10 }}><input style={styles.input} value={nameDraft} onChange={e=>setNameDraft(e.target.value)} placeholder="Meno ďalšieho hráča" onKeyDown={e=>e.key==='Enter'&&addName()} /><button style={styles.button} onClick={addName}>Pridať hráča</button></div>}
     {notice && <p style={{ color:'#ffb4b8' }}>{notice}</p>}<button style={{ ...styles.button, ...styles.gold, width:'100%', marginTop:22 }} onClick={start}>SPUSTIŤ VOĽNÚ HRU</button>
   </div></div>;
