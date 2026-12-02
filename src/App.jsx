@@ -1374,6 +1374,12 @@ function App() {
       player =>
         player.active &&
         (player.user_id === session?.user?.id || player.auth_user_id === session?.user?.id)
+    ) || (
+      standalonePlayer?.active &&
+      (standalonePlayer.user_id === session?.user?.id ||
+        standalonePlayer.auth_user_id === session?.user?.id)
+        ? standalonePlayer
+        : null
     );
     if (!linkedPlayer) return null;
     return registrations.find(
@@ -1554,7 +1560,14 @@ function App() {
         ? 'Turnaj je plný. Si na čakacej listine.'
         : 'Databáza potvrdila: si prihlásený na turnaj.');
     } catch (error) {
-      setMessage('Prihlásenie sa nepodarilo: ' + (error?.message || 'Neznáma chyba'));
+      const isDuplicate = error?.code === '23505' ||
+        /duplicate key|unique constraint/i.test(error?.message || '');
+      if (isDuplicate) {
+        await Promise.all([loadRegistrations(), loadStandaloneData()]);
+        setMessage('Databáza už obsahuje záznam pre tohto hráča a turnaj. Nepridali sme druhú prihlášku; obnovili sme zoznam. Ak sa tvoje meno nezobrazuje, musí sa skontrolovať existujúci záznam.');
+      } else {
+        setMessage('Prihlásenie sa nepodarilo: ' + (error?.message || 'Neznáma chyba'));
+      }
     } finally {
       setRegistrationBusy(null);
     }
