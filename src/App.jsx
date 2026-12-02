@@ -13,7 +13,7 @@ import {
   LayoutDashboard, Users, Trophy, Target, BarChart3, Settings,
   LogOut, Plus, Search, CalendarDays, MapPin, Pencil,
   X, Menu, Shield, UserRound, CheckCircle2, Copy, ExternalLink,
-  UserPlus, UserMinus, Clock, Check, Camera, Save, Trash2, Award, Percent, Medal
+  UserPlus, UserMinus, Clock, Check, Camera, Save, Trash2, Award, Percent, Medal, Building2
 } from 'lucide-react';
 
 
@@ -67,6 +67,7 @@ function shuffled(items) {
 
 const NAV = [
   ['Prehľad', LayoutDashboard],
+  ['Kluby', Building2],
   ['Hráči', Users],
   ['Turnaje', Trophy],
   ['Zápasy', Target],
@@ -107,6 +108,19 @@ function App() {
   const [page, setPage] = useState('Prehľad');
   const [club, setClub] = useState(null);
   const [role, setRole] = useState('viewer');
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [platformClubs, setPlatformClubs] = useState([]);
+  const [platformClubsLoading, setPlatformClubsLoading] = useState(false);
+  const [platformAdminView, setPlatformAdminView] = useState('overview');
+  const [platformClubSearch, setPlatformClubSearch] = useState('');
+  const [selectedPlatformClubId, setSelectedPlatformClubId] = useState(null);
+  const [platformManagedClubId, setPlatformManagedClubId] = useState(null);
+  const [platformClubEditName, setPlatformClubEditName] = useState('');
+  const [platformClubSaving, setPlatformClubSaving] = useState(false);
+  const [platformClubRequests, setPlatformClubRequests] = useState([]);
+  const [platformClubRequestsLoading, setPlatformClubRequestsLoading] = useState(false);
+  const [platformRequestActionId, setPlatformRequestActionId] = useState(null);
+  const [platformRequestNote, setPlatformRequestNote] = useState('');
   const [players, setPlayers] = useState([]);
   const [tournaments, setTournaments] = useState([]);
   const [registrations, setRegistrations] = useState([]);
@@ -129,6 +143,9 @@ function App() {
   const [headToHeadPlayer, setHeadToHeadPlayer] = useState(null);
   const [headToHeadMatches, setHeadToHeadMatches] = useState([]);
   const [headToHeadBusy, setHeadToHeadBusy] = useState(false);
+  const [selectedPlayerDetail, setSelectedPlayerDetail] = useState(null);
+  const [playerDetailMatches, setPlayerDetailMatches] = useState([]);
+  const [playerDetailBusy, setPlayerDetailBusy] = useState(false);
   const [standaloneBusy, setStandaloneBusy] = useState(false);
   const [standaloneView, setStandaloneView] = useState('profile');
   const [profileEditName, setProfileEditName] = useState('');
@@ -143,6 +160,19 @@ function App() {
   const [selectedClubToJoin, setSelectedClubToJoin] = useState('');
   const [invitationEmail, setInvitationEmail] = useState('');
   const [membershipBusy, setMembershipBusy] = useState(false);
+
+  // Zakladanie klubu cez centrálnu databázu hráčov
+  const [clubCreationName, setClubCreationName] = useState('');
+  const [clubCreationType, setClubCreationType] = useState('team');
+  const [clubCreationRequest, setClubCreationRequest] = useState(null);
+  const [clubCreationPlayers, setClubCreationPlayers] = useState([]);
+  const [clubCreationSearch, setClubCreationSearch] = useState('');
+  const [clubCreationSearchResults, setClubCreationSearchResults] = useState([]);
+  const [clubCreationSelectedPlayers, setClubCreationSelectedPlayers] = useState([]);
+  const [clubCreationInvitations, setClubCreationInvitations] = useState([]);
+  const [myClubCreationInvitations, setMyClubCreationInvitations] = useState([]);
+  const [clubCreationBusy, setClubCreationBusy] = useState(false);
+  const [clubCreationSearchBusy, setClubCreationSearchBusy] = useState(false);
 
   const [matchPlayer1, setMatchPlayer1] = useState('');
   const [matchPlayer2, setMatchPlayer2] = useState('');
@@ -166,9 +196,10 @@ function App() {
   const [structureBusy, setStructureBusy] = useState(false);
   const [forfeitBusyId, setForfeitBusyId] = useState(null);
 
-  const canManagePlayers = role === 'admin' || role === 'owner';
-  const canManageTournaments = role === 'admin' || role === 'owner';
-  const canConfirmForfeit = role === 'admin' || role === 'owner' || role === 'organizer';
+  // Globálny SUPERADMIN môže spravovať vybraný klub bez klubového členstva.
+  const canManagePlayers = isSuperAdmin || role === 'admin' || role === 'owner';
+  const canManageTournaments = isSuperAdmin || role === 'admin' || role === 'owner';
+  const canConfirmForfeit = isSuperAdmin || role === 'admin' || role === 'owner' || role === 'organizer';
 
   useEffect(() => {
     if (!supabase) {
@@ -236,54 +267,203 @@ function App() {
     await loadClub();
   }
 
+  async function loadPlatformClubs() {
+    setPlatformClubsLoading(true);
+    const { data, error } = await supabase
+      .from('clubs')
+      .select('id, name, approval_status, created_by')
+      .order('name');
+    if (error) {
+      setMessage('Zoznam klubov sa nepodarilo načítať: ' + error.message);
+      setPlatformClubs([]);
+    } else {
+      setPlatformClubs(data || []);
+    }
+    setPlatformClubsLoading(false);
+  }
+
+  async function openPlatformClub(clubItem) {
+    if (!isSuperAdmin || !clubItem?.id) return;
+    setMessage('');
+    setPlatformManagedClubId(clubItem.id);
+    setClub({ id: clubItem.id, name: clubItem.name || 'Klub' });
+    // SUPERADMIN má globálne oprávnenie; rolu nemeníme ani ho nepridávame do klubu.
+    await Promise.all([
+      loadPlayers(clubItem.id),
+      loadTournaments(clubItem.id),
+      loadRegistrations(clubItem.id),
+    ]);
+    await loadClubMembershipRequests(clubItem.id);
+    setPage('Prehľad');
+  }
+
+  function returnToPlatformClubs() {
+    if (!isSuperAdmin) return;
+    setPlatformManagedClubId(null);
+    setClub(null);
+    setPlayers([]);
+    setTournaments([]);
+    setRegistrations([]);
+    setMembershipRequests([]);
+    setPage('Kluby');
+    loadPlatformClubs();
+  }
+
+  async function loadPlatformClubRequests() {
+    setPlatformClubRequestsLoading(true);
+    const { data, error } = await supabase
+      .from('club_creation_requests')
+      .select('id, requested_by, requested_name, organization_type, status, created_at, submitted_at, review_note')
+      .eq('status', 'pending')
+      .not('submitted_at', 'is', null)
+      .order('created_at', { ascending: true });
+
+    if (error) {
+      setMessage('Žiadosti o založenie klubu sa nepodarilo načítať: ' + error.message);
+      setPlatformClubRequests([]);
+      setPlatformClubRequestsLoading(false);
+      return;
+    }
+
+    const requests = data || [];
+    if (!requests.length) {
+      setPlatformClubRequests([]);
+      setPlatformClubRequestsLoading(false);
+      return;
+    }
+
+    const requestIds = requests.map(item => item.id);
+    const { data: invitedRows, error: invitedError } = await supabase
+      .from('club_creation_request_players')
+      .select('id, request_id, player_id, status, invited_at, responded_at')
+      .in('request_id', requestIds)
+      .order('invited_at', { ascending: true });
+
+    if (invitedError) {
+      setMessage('Žiadosti sa načítali, ale pozvaných hráčov sa nepodarilo načítať: ' + invitedError.message);
+    }
+
+    const grouped = new Map();
+    (invitedRows || []).forEach(row => {
+      if (!grouped.has(row.request_id)) grouped.set(row.request_id, []);
+      grouped.get(row.request_id).push(row);
+    });
+    setPlatformClubRequests(requests.map(item => ({
+      ...item,
+      invitedPlayers: grouped.get(item.id) || [],
+    })));
+    setPlatformClubRequestsLoading(false);
+  }
+
+  async function reviewPlatformClubRequest(requestId, approve) {
+    if (!isSuperAdmin || !requestId || platformRequestActionId) return;
+    setPlatformRequestActionId(requestId);
+    setMessage('');
+    const rpcName = approve ? 'approve_club_creation_request' : 'reject_club_creation_request';
+    const rpcArgs = approve
+      ? { p_request_id: requestId }
+      : { p_request_id: requestId, p_note: platformRequestNote.trim() || 'Žiadosť zamietnutá administrátorom platformy.' };
+    const { error } = await supabase.rpc(rpcName, rpcArgs);
+    if (error) {
+      setMessage((approve ? 'Žiadosť sa nepodarilo schváliť: ' : 'Žiadosť sa nepodarilo zamietnuť: ') + error.message);
+    } else {
+      setMessage(approve ? 'Žiadosť o založenie klubu bola schválená.' : 'Žiadosť o založenie klubu bola zamietnutá.');
+      setPlatformRequestNote('');
+      await Promise.all([loadPlatformClubRequests(), loadPlatformClubs()]);
+    }
+    setPlatformRequestActionId(null);
+  }
+
+  async function savePlatformClubName() {
+    const selected = platformClubs.find(item => item.id === selectedPlatformClubId);
+    const nextName = platformClubEditName.trim();
+    if (!selected) return;
+    if (!nextName) {
+      setMessage('Názov klubu nemôže byť prázdny.');
+      return;
+    }
+    if (nextName === selected.name) {
+      setMessage('Názov klubu nebol zmenený.');
+      return;
+    }
+    setPlatformClubSaving(true);
+    setMessage('');
+    const { error } = await supabase
+      .from('clubs')
+      .update({ name: nextName })
+      .eq('id', selected.id);
+    if (error) {
+      setMessage('Názov klubu sa nepodarilo uložiť: ' + error.message);
+    } else {
+      setMessage('Názov klubu bol úspešne uložený.');
+      await loadPlatformClubs();
+    }
+    setPlatformClubSaving(false);
+  }
+
+  useEffect(() => {
+    const selected = platformClubs.find(item => item.id === selectedPlatformClubId);
+    setPlatformClubEditName(selected?.name || '');
+  }, [selectedPlatformClubId, platformClubs]);
+
   async function loadClub() {
     if (!session?.user?.id) return;
 
     setLoading(true);
+    setMessage('');
 
-    const { data, error } = await supabase
-      .from('club_members')
-      .select('club_id, role, clubs(id, name)')
-      .eq('user_id', session.user.id)
-      .limit(1)
-      .maybeSingle();
+    try {
+      // SUPERADMIN zostáva samostatným oprávnením.
+      const { data: superAdminResult, error: superAdminError } =
+        await supabase.rpc('is_super_admin');
+      setIsSuperAdmin(!superAdminError && superAdminResult === true);
 
-    if (error) {
-      setMessage('Nepodarilo sa načítať členstvo: ' + error.message);
+      const { data, error } = await supabase
+        .from('club_members')
+        .select('club_id, role, clubs(id, name)')
+        .eq('user_id', session.user.id)
+        .is('left_at', null)
+        .limit(1)
+        .maybeSingle();
+
+      if (error) {
+        setMessage('Nepodarilo sa načítať členstvo: ' + error.message);
+        return;
+      }
+
+      if (!data) {
+        setClub(null);
+        setPlayers([]);
+        setTournaments([]);
+        setRegistrations([]);
+        setRole('player');
+        await loadStandaloneData();
+        return;
+      }
+
+      setClub({
+        id: data.club_id,
+        name: data.clubs?.name || 'Sibírka',
+      });
+      setRole((data.role || 'viewer').toLowerCase());
+
+      await Promise.all([
+        loadPlayers(data.club_id),
+        loadTournaments(data.club_id),
+      ]);
+
+      await loadRegistrations(data.club_id);
+      if (['admin', 'owner'].includes(String(data.role || '').toLowerCase())) {
+        await loadClubMembershipRequests(data.club_id);
+      } else {
+        setMembershipRequests([]);
+      }
+    } catch (error) {
+      console.error('Šípky Pro – chyba pri načítaní klubu:', error);
+      setMessage('Aplikáciu sa nepodarilo načítať: ' + (error?.message || 'Neznáma chyba'));
+    } finally {
       setLoading(false);
-      return;
     }
-
-    if (!data) {
-      setClub(null);
-      setPlayers([]);
-      setTournaments([]);
-      setRegistrations([]);
-      setRole('player');
-      setMessage('');
-      await loadStandaloneData();
-      setLoading(false);
-      return;
-    }
-
-    setClub({
-      id: data.club_id,
-      name: data.clubs?.name || 'Klub',
-    });
-    setRole((data.role || 'viewer').toLowerCase());
-
-    await Promise.all([
-      loadPlayers(data.club_id),
-      loadTournaments(data.club_id),
-    ]);
-
-    await loadRegistrations(data.club_id);
-    if (['admin', 'owner'].includes(String(data.role || '').toLowerCase())) {
-      await loadClubMembershipRequests(data.club_id);
-    } else {
-      setMembershipRequests([]);
-    }
-    setLoading(false);
   }
 
   async function loadClubMembershipRequests(clubId = club?.id) {
@@ -380,6 +560,201 @@ function App() {
     setMembershipBusy(false);
   }
 
+  // Načíta žiadosť zakladateľa a pozvánky, ktoré čakajú na potvrdenie hráča.
+  async function loadClubCreationData(playerId = standalonePlayer?.id) {
+    if (!session?.user?.id) return;
+
+    const { data: request, error: requestError } = await supabase
+      .from('club_creation_requests')
+      .select('id, requested_name, organization_type, status, submitted_at, created_at')
+      .eq('requested_by', session.user.id)
+      .eq('status', 'pending')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (requestError) {
+      setMessage('Žiadosť o založenie klubu sa nepodarilo načítať: ' + requestError.message);
+    }
+
+    setClubCreationRequest(request || null);
+    setClubCreationName(request?.requested_name || '');
+    setClubCreationType(request?.organization_type || 'team');
+
+    if (request?.id) {
+      const { data: rows, error: rowsError } = await supabase
+        .from('club_creation_request_players')
+        .select('id, request_id, player_id, status, invited_at, responded_at')
+        .eq('request_id', request.id)
+        .order('invited_at', { ascending: true });
+
+      if (rowsError) {
+        setMessage('Zoznam pozvaných hráčov sa nepodarilo načítať: ' + rowsError.message);
+        setClubCreationPlayers([]);
+        setClubCreationInvitations([]);
+      } else {
+        setClubCreationPlayers(rows || []);
+        setClubCreationInvitations(rows || []);
+      }
+    } else {
+      setClubCreationPlayers([]);
+      setClubCreationInvitations([]);
+    }
+
+    if (playerId) {
+      const { data: received, error: receivedError } = await supabase
+        .from('club_creation_request_players')
+        .select('id, request_id, player_id, status, invited_at')
+        .eq('player_id', playerId)
+        .eq('status', 'pending')
+        .order('invited_at', { ascending: false });
+
+      if (receivedError) {
+        setMessage('Pozvánky na založenie klubu sa nepodarilo načítať: ' + receivedError.message);
+        setMyClubCreationInvitations([]);
+      } else {
+        setMyClubCreationInvitations(received || []);
+      }
+    } else {
+      setMyClubCreationInvitations([]);
+    }
+  }
+
+  async function createClubCreationRequest(event) {
+    event.preventDefault();
+    if (!standalonePlayer?.id) {
+      setMessage('Najskôr si vytvor vlastný hráčsky profil.');
+      return;
+    }
+    if (clubCreationRequest) {
+      setMessage('Už máš rozpracovanú žiadosť o založenie klubu.');
+      return;
+    }
+    if (clubCreationName.trim().length < 2) {
+      setMessage('Zadaj názov klubu alebo občianskeho združenia.');
+      return;
+    }
+
+    setClubCreationBusy(true);
+    setMessage('');
+    const { data, error } = await supabase.rpc('create_club_creation_request', {
+      p_name: clubCreationName.trim(),
+      p_type: clubCreationType,
+    });
+
+    if (error) {
+      setMessage('Žiadosť o založenie klubu sa nepodarilo vytvoriť: ' + error.message);
+    } else {
+      setMessage('Žiadosť bola vytvorená. Teraz vyber hráčov z centrálnej databázy.');
+      await loadClubCreationData();
+    }
+    setClubCreationBusy(false);
+  }
+
+  async function searchClubCreationPlayers(event) {
+    event?.preventDefault?.();
+    if (clubCreationSearch.trim().length < 2) {
+      setMessage('Zadaj aspoň 2 znaky mena alebo priezviska.');
+      return;
+    }
+    setClubCreationSearchBusy(true);
+    const { data, error } = await supabase.rpc('get_available_players_for_club_creation', {
+      p_search: clubCreationSearch.trim(),
+    });
+    if (error) {
+      setMessage('Vyhľadávanie hráčov zlyhalo: ' + error.message);
+      setClubCreationSearchResults([]);
+    } else {
+      setClubCreationSearchResults(current => {
+        const merged = new Map(current.map(player => [player.id, player]));
+        (data || []).forEach(player => merged.set(player.id, player));
+        return [...merged.values()];
+      });
+      if (!(data || []).length) setMessage('Nenašli sa žiadni voľní hráči. Hráč musí mať vlastný účet a nesmie byť členom iného klubu.');
+    }
+    setClubCreationSearchBusy(false);
+  }
+
+  function toggleClubCreationPlayer(player) {
+    setClubCreationSelectedPlayers(current =>
+      current.some(item => item.id === player.id)
+        ? current.filter(item => item.id !== player.id)
+        : [...current, player]
+    );
+  }
+
+  async function inviteSelectedClubCreationPlayers() {
+    if (!clubCreationRequest?.id || !clubCreationSelectedPlayers.length) return;
+    setClubCreationBusy(true);
+    setMessage('');
+    const failures = [];
+    let invited = 0;
+
+    for (const player of clubCreationSelectedPlayers) {
+      const alreadyInvited = clubCreationPlayers.some(row => row.player_id === player.id);
+      if (alreadyInvited) continue;
+      const { error } = await supabase.rpc('invite_player_to_club_creation', {
+        p_request_id: clubCreationRequest.id,
+        p_player_id: player.id,
+      });
+      if (error) failures.push(`${player.name}: ${error.message}`);
+      else invited += 1;
+    }
+
+    setClubCreationSelectedPlayers([]);
+    await loadClubCreationData();
+    setMessage(
+      failures.length
+        ? `Odoslaných pozvánok: ${invited}. Niektoré sa nepodarilo odoslať: ${failures.join(' | ')}`
+        : invited
+          ? `Odoslaných pozvánok: ${invited}. Každý hráč musí pozvánku potvrdiť vo svojom účte.`
+          : 'Vybraní hráči už boli pozvaní.'
+    );
+    setClubCreationBusy(false);
+  }
+
+  async function respondToClubCreationInvitation(invitationId, accept) {
+    setClubCreationBusy(true);
+    const { error } = await supabase.rpc('respond_to_club_creation_invitation', {
+      p_invitation_id: invitationId,
+      p_accept: accept,
+    });
+    if (error) {
+      setMessage('Odpoveď na pozvánku sa nepodarila uložiť: ' + error.message);
+    } else {
+      setMessage(accept ? 'Pozvánku si potvrdil.' : 'Pozvánku si odmietol.');
+      await loadClubCreationData();
+    }
+    setClubCreationBusy(false);
+  }
+
+  async function submitClubCreationRequest() {
+    if (!clubCreationRequest?.id) return;
+    const accepted = clubCreationPlayers.filter(row => row.status === 'accepted');
+    if (!accepted.some(row => row.player_id === standalonePlayer?.id)) {
+      setMessage('Pred odoslaním musíš potvrdiť aj vlastnú účasť ako zakladateľ.');
+      return;
+    }
+    if (accepted.length < 5) {
+      setMessage(`Potrebných je minimálne 5 potvrdených hráčov. Aktuálne: ${accepted.length}.`);
+      return;
+    }
+
+    if (!window.confirm('Odoslať žiadosť asociácii na kontrolu a schválenie? Po odoslaní už nebude možné meniť zoznam hráčov.')) return;
+
+    setClubCreationBusy(true);
+    const { error } = await supabase.rpc('submit_club_creation_request', {
+      p_request_id: clubCreationRequest.id,
+    });
+    if (error) {
+      setMessage('Žiadosť sa nepodarilo odoslať asociácii: ' + error.message);
+    } else {
+      setMessage('Žiadosť bola odoslaná asociácii na kontrolu a schválenie.');
+      await loadClubCreationData();
+    }
+    setClubCreationBusy(false);
+  }
+
   // Samostatný hráč má vlastný profil a prístup iba k verejným turnajom a svojim zápasom.
   async function loadStandaloneData() {
     const userId = session?.user?.id;
@@ -447,6 +822,49 @@ function App() {
       setStandaloneMatches([]);
     }
     await loadStandaloneMembershipData();
+    await loadClubCreationData(profile?.id);
+  }
+
+  // Detail hráča je dostupný aj členom klubu. Vzájomné zápasy sa hľadajú
+  // podľa ID aktuálne prihláseného hráča, nie podľa klubovej príslušnosti.
+  async function openClubPlayerDetail(player) {
+    if (!player?.id) return;
+    setSelectedPlayerDetail(player);
+    setPlayerDetailMatches([]);
+    setPlayerDetailBusy(true);
+    setMessage('');
+
+    const userId = session?.user?.id;
+    const ownPlayer = (players || []).find(item =>
+      item.user_id === userId || item.auth_user_id === userId
+    ) || (standalonePlayer?.user_id === userId || standalonePlayer?.auth_user_id === userId
+      ? standalonePlayer : null);
+
+    if (!ownPlayer?.id) {
+      setMessage('Tvoj hráčsky profil nie je prepojený s účtom. Vzájomné zápasy preto nemožno určiť.');
+      setPlayerDetailBusy(false);
+      return;
+    }
+
+    if (ownPlayer.id === player.id) {
+      setPlayerDetailMatches([]);
+      setPlayerDetailBusy(false);
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from('matches')
+      .select('id, tournament_id, player1_id, player2_id, score1, score2, winner_id, status, round_number, match_number, tournaments(name, event_date)')
+      .or(`and(player1_id.eq.${ownPlayer.id},player2_id.eq.${player.id}),and(player1_id.eq.${player.id},player2_id.eq.${ownPlayer.id})`)
+      .in('status', ['completed', 'finished'])
+      .order('round_number', { ascending: false });
+
+    if (error) {
+      setMessage('Vzájomné zápasy sa nepodarilo načítať: ' + error.message);
+    } else {
+      setPlayerDetailMatches(data || []);
+    }
+    setPlayerDetailBusy(false);
   }
 
   async function openHeadToHead(player) {
@@ -973,12 +1391,21 @@ function App() {
 
   // Oprava: hráč uvidí svoju registráciu aj v stave confirmed.
   function getMyRegistration(tournamentId) {
-    return registrations.find(
-      r =>
-        r.tournament_id === tournamentId &&
-        r.players?.user_id === session?.user?.id &&
-        ['registered', 'confirmed', 'waitlist'].includes(r.status)
+    // Prepojenie hráča môže byť uložené v user_id alebo auth_user_id.
+    // Identifikujeme prihlášku podľa ID hráčskeho profilu, nie podľa
+    // vnoreného players.user_id, ktorý môže byť skrytý pravidlami RLS.
+    const linkedPlayer = players.find(
+      player =>
+        player.active &&
+        (player.user_id === session?.user?.id || player.auth_user_id === session?.user?.id)
     );
+    if (!linkedPlayer) return null;
+    return registrations.find(
+      registration =>
+        String(registration.tournament_id) === String(tournamentId) &&
+        String(registration.player_id) === String(linkedPlayer.id) &&
+        ['registered', 'confirmed', 'waitlist'].includes(registration.status)
+    ) || null;
   }
 
   async function registerForTournament(tournament) {
@@ -992,7 +1419,7 @@ function App() {
     }
 
     const linkedPlayer = players.find(
-      p => p.user_id === session.user.id && p.active
+      p => (p.user_id === session.user.id || p.auth_user_id === session.user.id) && p.active
     );
 
     if (!linkedPlayer) {
@@ -1001,51 +1428,14 @@ function App() {
     }
 
     setRegistrationBusy(tournament.id);
-    try {
-      // Najprv overíme existujúcu prihlášku priamo v databáze.
-      // Predchádza to opakovanému INSERT-u pri pomalom načítaní zoznamu prihlášok.
-      const { data: existing, error: existingError } = await supabase
-        .from('tournament_registrations')
-        .select('id, status')
-        .eq('tournament_id', tournament.id)
-        .eq('player_id', linkedPlayer.id)
-        .maybeSingle();
 
-      if (existingError) throw existingError;
+    const { data, error } = await supabase.rpc('sp_register_for_tournament', {
+      p_tournament_id: tournament.id,
+    });
 
-      if (existing && ['registered', 'confirmed', 'waitlist'].includes(existing.status)) {
-        setMessage(existing.status === 'waitlist'
-          ? 'Na tento turnaj už čakáš na čakacej listine.'
-          : 'Na tento turnaj už si prihlásený.');
-        await loadRegistrations();
-        return;
-      }
-
-      const { data, error } = await supabase.rpc('sp_register_for_tournament', {
-        p_tournament_id: tournament.id,
-      });
-
-      if (error) {
-        // Ak databáza vráti unique violation, záznam už existuje.
-        // Obnovíme prihlášky a používateľovi zobrazíme správny stav.
-        if (error.code === '23505' || /tournament_registrations_unique_player|duplicate key/i.test(error.message || '')) {
-          const { data: current } = await supabase
-            .from('tournament_registrations')
-            .select('id, status')
-            .eq('tournament_id', tournament.id)
-            .eq('player_id', linkedPlayer.id)
-            .maybeSingle();
-          if (current && ['registered', 'confirmed', 'waitlist'].includes(current.status)) {
-            setMessage(current.status === 'waitlist'
-              ? 'Na tento turnaj už čakáš na čakacej listine.'
-              : 'Na tento turnaj už si prihlásený.');
-            await loadRegistrations();
-            return;
-          }
-        }
-        throw error;
-      }
-
+    if (error) {
+      setMessage('Prihlásenie sa nepodarilo: ' + error.message);
+    } else {
       const result = Array.isArray(data) ? data[0] : data;
       setMessage(
         result?.message ||
@@ -1054,11 +1444,9 @@ function App() {
           : 'Na turnaj si úspešne prihlásený.')
       );
       await loadRegistrations();
-    } catch (error) {
-      setMessage('Prihlásenie sa nepodarilo: ' + (error?.message || 'Neznáma chyba'));
-    } finally {
-      setRegistrationBusy(null);
     }
+
+    setRegistrationBusy(null);
   }
 
   async function cancelTournamentRegistration(tournament) {
@@ -1971,198 +2359,173 @@ function App() {
     );
   }
 
-  if (!club) {
-    const myRegistrationFor = tournament => registrations.find(r => r.tournament_id === tournament.id && ['registered', 'confirmed', 'waitlist'].includes(r.status));
-    const openTournaments = tournaments.filter(t => ['planned', 'ongoing'].includes(String(t.status || '').toLowerCase()) && (t.settings?.list_state || 'active') === 'active');
-    return (
-      <div className="sp-app sp-standalone-app">
-        <aside className="sp-sidebar">
-          <div className="sp-brand"><div className="sp-brand-mark">SP</div><div><strong>ŠÍPKY <span>PRO</span></strong><small>HRÁČSKE PROSTREDIE</small></div></div>
-          <div className="sp-club"><span>REŽIM ÚČTU</span><strong>Samostatný hráč</strong></div>
-          <nav>
-            <button className={standaloneView==='profile'?'selected':''} onClick={()=>setStandaloneView('profile')}><LayoutDashboard size={19}/><span>Môj profil</span></button>
-            <button className={standaloneView==='tournaments'?'selected':''} onClick={()=>setStandaloneView('tournaments')}><Trophy size={19}/><span>Otvorené turnaje</span></button>
-            <button className={standaloneView==='matches'?'selected':''} onClick={()=>setStandaloneView('matches')}><Target size={19}/><span>Moje zápasy</span></button>
-            <button className={standaloneView==='clubs'?'selected':''} onClick={()=>setStandaloneView('clubs')}><Users size={19}/><span>Kluby</span></button>
-          </nav>
-          <div className="sp-sidebar-bottom"><span className="sp-role">SAMOSTATNÝ HRÁČ</span><button onClick={logout}><LogOut size={17}/> Odhlásiť sa</button></div>
-        </aside>
-        <main className="sp-main"><header className="sp-topbar"><strong>ŠÍPKY PRO / HRÁČ</strong><span>{session.user.email}</span></header>
-          <section className="sp-content">
-            <div className="sp-page-title"><div><span className="sp-kicker">OSOBNÉ HRÁČSKE CENTRUM</span><h1>{standaloneView==='profile'?'Môj profil':standaloneView==='tournaments'?'Otvorené turnaje':standaloneView==='matches'?'Moje zápasy':'Kluby'}</h1><p>{standaloneView==='profile'?'Osobné údaje, fotografia a hráčske štatistiky.':standaloneView==='tournaments'?'Prehľad dostupných súťaží a prihlásených hráčov.':standaloneView==='matches'?'Kompletná história tvojich odohraných zápasov.':'Členstvá, žiadosti a pozvánky do klubov.'}</p></div></div>
-            {message && <div className="sp-notice">{message}</div>}
-            {standaloneView==='profile' && (!standalonePlayer ? (
-              <div className="sp-panel"><h2>Vytvor si hráčsky profil</h2><p>Profil bude patriť tvojmu účtu. Neskoršie schválené členstvo v klube ho prepojí bez straty výsledkov.</p>
-                <form className="sp-add-form" onSubmit={createStandaloneProfile}><input value={playerName} onChange={e=>setPlayerName(e.target.value)} placeholder="Meno a priezvisko" required/><input value={playerNickname} onChange={e=>setPlayerNickname(e.target.value)} placeholder="Prezývka (nepovinné)"/><button className="sp-primary" disabled={standaloneBusy}>{standaloneBusy?'Vytváram…':'Vytvoriť profil'}</button></form>
-              </div>
-            ) : <>
-              <div className="sp-profile-hero sp-panel">
-                <div className="sp-profile-photo">{standalonePlayer.avatar_url?<img src={standalonePlayer.avatar_url} alt="Profilová fotografia"/>:<UserRound size={48}/>}</div>
-                <div className="sp-profile-identity"><span className="sp-kicker">HRÁČSKY PROFIL</span><h2>{standalonePlayer.name}</h2><p>{standalonePlayer.nickname || 'Prezývka zatiaľ nie je nastavená'}</p><span className="sp-registered-badge">Aktívny profil</span></div>
-                <div className="sp-photo-actions"><input ref={avatarInputRef} type="file" accept="image/png,image/jpeg,image/webp" onChange={uploadStandaloneAvatar} hidden/><button className="sp-primary" disabled={avatarBusy} onClick={()=>avatarInputRef.current?.click()}><Camera size={16}/>{avatarBusy?'Spracúvam…':'Zmeniť fotografiu'}</button>{standalonePlayer.avatar_url&&<button className="sp-outline" disabled={avatarBusy} onClick={removeStandaloneAvatar}><Trash2 size={15}/>Odstrániť</button>}<small>JPG, PNG alebo WebP · max. 5 MB</small></div>
-              </div>
-              <div className="sp-stats-grid">
-                <div className="sp-panel"><span className="sp-kicker">ODOHRANÉ ZÁPASY</span><strong>{standaloneMatches.filter(m=>['completed','finished'].includes(String(m.status).toLowerCase())).length}</strong><small>Ukončené zápasy</small></div>
-                <div className="sp-panel"><span className="sp-kicker">VÝHRY</span><strong>{standaloneMatches.filter(m=>['completed','finished'].includes(String(m.status).toLowerCase())&&m.winner_id===standalonePlayer.id).length}</strong><small>Vyhraté zápasy</small></div>
-                <div className="sp-panel"><span className="sp-kicker">PREHRY</span><strong>{standaloneMatches.filter(m=>['completed','finished'].includes(String(m.status).toLowerCase())&&m.winner_id&&m.winner_id!==standalonePlayer.id).length}</strong><small>Prehraté zápasy</small></div>
-                <div className="sp-panel"><span className="sp-kicker">ÚSPEŠNOSŤ</span><strong>{(()=>{const done=standaloneMatches.filter(m=>['completed','finished'].includes(String(m.status).toLowerCase()));return done.length?Math.round(done.filter(m=>m.winner_id===standalonePlayer.id).length/done.length*100):0})()}%</strong><small>Podiel výhier</small></div>
-                <div className="sp-panel"><span className="sp-kicker">TURNAJE</span><strong>{new Set(standaloneMatches.filter(m=>['completed','finished'].includes(String(m.status).toLowerCase())).map(m=>m.tournament_id).filter(Boolean)).size}</strong><small>Turnaje s odohraným zápasom</small></div>
-              </div>
-              <div className="sp-panel" style={{marginBottom:16}}><span className="sp-kicker">TURNAJOVÁ HISTÓRIA</span><h2>Moje turnaje</h2>{(()=>{const history=Array.from(new Map(standaloneMatches.filter(m=>['completed','finished'].includes(String(m.status).toLowerCase())&&m.tournament_id).map(m=>[m.tournament_id,m])).values());return history.length?<div className="sp-list">{history.map(m=><div className="sp-list-row" key={m.tournament_id}><strong>{m.tournaments?.name || 'Turnaj'}</strong><span>{m.tournaments?.event_date || 'Dátum neuvedený'}</span><small>{standaloneMatches.filter(x=>x.tournament_id===m.tournament_id&&['completed','finished'].includes(String(x.status).toLowerCase())).length} odohraných zápasov</small></div>)}</div>:<p className="sp-empty">Zatiaľ nemáš zaznamenanú účasť v ukončenom turnaji.</p>})()}</div>
-              <div className="sp-panel sp-profile-edit"><span className="sp-kicker">OSOBNÉ ÚDAJE</span><h2>Upraviť profil</h2><form className="sp-add-form" onSubmit={saveStandaloneProfile}><input value={profileEditName} onChange={e=>setProfileEditName(e.target.value)} placeholder="Meno a priezvisko" required/><input value={profileEditNickname} onChange={e=>setProfileEditNickname(e.target.value)} placeholder="Prezývka"/><button className="sp-primary" disabled={profileEditBusy}><Save size={16}/>{profileEditBusy?'Ukladám…':'Uložiť zmeny'}</button></form></div>
-            </>)}
-            {standaloneView==='clubs' && standalonePlayer && <div className="sp-panel" style={{marginTop:22}}>
-              <span className="sp-kicker">ČLENSTVO V KLUBOCH</span>
-              <h2>Pridať sa ku klubu</h2>
-              <p>Vyber si registrovaný klub. Tvoja žiadosť sa odošle administrátorovi a členom sa staneš až po jeho schválení.</p>
-              <div className="sp-add-form">
-                <select value={selectedClubToJoin} onChange={e=>setSelectedClubToJoin(e.target.value)}>
-                  <option value="">Vyber klub</option>
-                  {availableClubs.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
-                </select>
-                <button className="sp-primary" disabled={!selectedClubToJoin || membershipBusy} onClick={requestClubMembership}>{membershipBusy?'Odosielam…':'Odoslať žiadosť'}</button>
-              </div>
-              {myMembershipRequests.length>0 && <div className="sp-list">{myMembershipRequests.map(r=><div className="sp-list-row" key={r.id}><strong>{r.clubs?.name || 'Klub'}</strong><span>{r.status==='pending'?'Čaká na schválenie':r.status==='approved'?'Schválená':r.status==='rejected'?'Zamietnutá':'Zrušená'}</span><small>Žiadosť o členstvo</small></div>)}</div>}
-              <h2 style={{marginTop:24}}>Pozvánky do klubov</h2>
-              {myInvitations.length ? myInvitations.map(inv=><div className="sp-list-row" key={inv.id}><strong>{inv.clubs?.name || 'Klub'}</strong><span>Čaká na tvoju odpoveď</span><small>Rola: {inv.role}</small><div style={{display:'flex',gap:8,flexWrap:'wrap'}}><button className="sp-primary" disabled={membershipBusy} onClick={()=>respondToClubInvitation(inv.invite_token,true)}>Prijať pozvánku</button><button className="sp-outline" disabled={membershipBusy} onClick={()=>respondToClubInvitation(inv.invite_token,false)}>Odmietnuť</button></div></div>):<p className="sp-empty">Momentálne nemáš žiadne čakajúce pozvánky.</p>}
-            </div>}
-
-            {standaloneView==='tournaments' && <div id="standalone-tournaments" className="sp-panel" style={{marginTop:22}}><div className="sp-page-title"><div><span className="sp-kicker">SÚŤAŽE PRE HRÁČOV</span><h2>Otvorené turnaje</h2><p>Môžeš sa prihlásiť aj na turnaje organizované klubmi, ak sú verejne dostupné.</p></div></div>
-              <div className="sp-tournament-list">{openTournaments.map(t=>{const reg=myRegistrationFor(t);const busy=registrationBusy===t.id;const participants=standaloneParticipants[t.id]||[];return <article className="sp-tournament-card" key={t.id}><div className="sp-tournament-card-top"><span className="sp-status">{t.status==='ongoing'?'Prebieha':'Pripravovaný'}</span><strong>{t.name}</strong></div><div className="sp-tournament-meta"><span><CalendarDays size={15}/> {t.event_date || 'Dátum neurčený'} {t.start_time?.slice(0,5)||''}</span><span><MapPin size={15}/> {t.location || 'Miesto neurčené'}</span><span><Users size={15}/> {t.max_players || 'Bez limitu'} hráčov</span></div><p>Hra: {t.game_type || '501'} · Predbežný systém: {formatLabel(t.settings?.preliminary_format || t.format)} · Štartovné: {Number(t.entry_fee||0).toFixed(2)} €</p>{reg?<div className="sp-my-registration"><span className={reg.status==='waitlist'?'sp-waiting-badge':'sp-registered-badge'}>{reg.status==='waitlist'?'Čakacia listina':'Prihlásený na turnaj'}</span><button className="sp-outline" disabled={busy} onClick={()=>cancelStandaloneRegistration(t)}><UserMinus size={15}/>Odhlásiť sa</button></div>:<button className="sp-primary" disabled={!standalonePlayer||busy||t.status!=='planned'} onClick={()=>registerStandaloneForTournament(t)}>{busy?'Spracúvam…':'Prihlásiť sa na turnaj'}</button>}
-                <div className="sp-registered-list"><details><summary><Users size={15}/> Prihlásení hráči ({participants.length})</summary>{participants.length?<ol>{participants.map((player,index)=><li key={player.player_id}><button type="button" className="sp-participant-link" onClick={()=>openHeadToHead(player)} disabled={!standalonePlayer || player.player_id===standalonePlayer.id}>{index+1}. {player.name || 'Hráč'}{player.nickname ? <small>{player.nickname}</small> : null}</button></li>)}</ol>:<p className="sp-empty-small">Zatiaľ nie je prihlásený žiadny hráč.</p>}</details></div>
-              </article>})}{!openTournaments.length&&<p className="sp-empty">Momentálne nie sú dostupné žiadne verejné turnaje.</p>}</div>
-            </div>}
-            {headToHeadPlayer && <div className="sp-modal-backdrop" onClick={()=>setHeadToHeadPlayer(null)}><div className="sp-modal" role="dialog" aria-modal="true" onClick={e=>e.stopPropagation()}><div className="sp-modal-head"><div><span className="sp-kicker">VZÁJOMNÉ ZÁPASY</span><h2>{standalonePlayer?.name} – {headToHeadPlayer.name}</h2></div><button type="button" className="sp-icon-btn" onClick={()=>setHeadToHeadPlayer(null)}><X/></button></div>{headToHeadBusy?<p className="sp-empty">Načítavam vzájomné zápasy…</p>:headToHeadMatches.length?<><div className="sp-registration-summary"><div><strong>{headToHeadMatches.length}</strong><span>Vzájomné zápasy</span></div><div><strong>{headToHeadMatches.filter(m=>m.winner_id===standalonePlayer.id).length}</strong><span>Tvoje výhry</span></div><div><strong>{headToHeadMatches.filter(m=>m.winner_id===headToHeadPlayer.player_id).length}</strong><span>Výhry súpera</span></div></div><div className="sp-list">{headToHeadMatches.map(m=>{const mineFirst=m.player1_id===standalonePlayer.id;const myScore=mineFirst?m.score1:m.score2;const opponentScore=mineFirst?m.score2:m.score1;return <div className="sp-list-row" key={m.id}><strong>{m.tournaments?.name || 'Turnaj'}</strong><span>{myScore ?? '–'} : {opponentScore ?? '–'}</span><small>{m.tournaments?.event_date || 'Dátum neuvedený'} · {m.winner_id===standalonePlayer.id?'Tvoja výhra':m.winner_id===headToHeadPlayer.player_id?'Výhra súpera':'Bez víťaza'}</small></div>})}</div></>:<p className="sp-empty">Zatiaľ ste spolu neodohrali žiadny zaznamenaný a ukončený zápas.</p>}</div></div>}
-            {standaloneView==='matches' && <div id="standalone-matches" className="sp-panel" style={{marginTop:22}}><span className="sp-kicker">OSOBNÁ HISTÓRIA</span><h2>Moje zápasy</h2>{standaloneMatches.length?<div className="sp-list">{standaloneMatches.map(m=><div className="sp-list-row" key={m.id}><strong>{m.tournaments?.name || 'Turnaj'}</strong><span>{m.score1 ?? '–'} : {m.score2 ?? '–'}</span><small>{m.status==='completed'||m.status==='finished'?'Ukončený zápas':'Rozpracovaný zápas'}</small></div>)}</div>:<p className="sp-empty">Zatiaľ nemáš zaznamenané žiadne zápasy.</p>}</div>}
-          </section>
-        </main>
-        <style>{`
-
-        .sp-standalone-app .sp-sidebar nav button {width:100%;display:flex;align-items:center;gap:12px;text-align:left;}
-        .sp-standalone-app .sp-profile-hero {display:flex;align-items:center;gap:24px;margin-bottom:16px;background:radial-gradient(circle at 90% 0%,#7c3aed33,transparent 42%),linear-gradient(145deg,#1c2b48,#111d30);}
-        .sp-standalone-app .sp-profile-photo {width:112px;height:112px;flex:0 0 112px;border-radius:50%;overflow:hidden;display:grid;place-items:center;background:#263854;border:3px solid #a78bfa;color:#c4b5fd;}
-        .sp-standalone-app .sp-profile-photo img {width:100%;height:100%;object-fit:cover;}
-        .sp-standalone-app .sp-profile-identity {flex:1;min-width:0;}
-        .sp-standalone-app .sp-profile-identity h2 {font-size:clamp(23px,3vw,32px);margin:8px 0 4px;}
-        .sp-standalone-app .sp-profile-identity p {margin:0 0 12px;}
-        .sp-standalone-app .sp-photo-actions {display:flex;flex-direction:column;align-items:flex-start;gap:8px;}
-        .sp-standalone-app .sp-photo-actions button {display:flex;align-items:center;gap:8px;}
-        .sp-standalone-app .sp-photo-actions small,.sp-standalone-app .sp-stats-grid small {color:#94a3b8;font-size:10px;}
-        .sp-standalone-app .sp-stats-grid {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px;}
-        .sp-standalone-app .sp-stats-grid .sp-panel {padding:19px;}
-        .sp-standalone-app .sp-stats-grid strong {display:block;font-size:34px;color:#c4b5fd;margin:10px 0 2px;}
-        .sp-standalone-app .sp-stats-grid small {display:block;}
-        .sp-standalone-app .sp-profile-edit {margin-top:0;}
-        @media(max-width:900px) { .sp-standalone-app .sp-stats-grid {grid-template-columns:repeat(2,minmax(0,1fr));} }
-        @media(max-width:640px) {
-          .sp-standalone-app .sp-profile-hero {flex-wrap:wrap;gap:15px;}
-          .sp-standalone-app .sp-profile-photo {width:82px;height:82px;flex-basis:82px;}
-          .sp-standalone-app .sp-photo-actions {width:100%;flex-direction:row;flex-wrap:wrap;align-items:center;}
-          .sp-standalone-app .sp-photo-actions small {width:100%;}
-          .sp-standalone-app .sp-sidebar nav {grid-template-columns:repeat(4,minmax(0,1fr));}
-          .sp-standalone-app .sp-sidebar nav button {gap:3px;}
-          .sp-standalone-app .sp-sidebar nav button span {font-size:9px;}
-          .sp-standalone-app .sp-stats-grid {gap:8px;}
-          .sp-standalone-app .sp-stats-grid .sp-panel {padding:13px;}
-          .sp-standalone-app .sp-stats-grid strong {font-size:28px;}
-        }
-
-        .sp-standalone-app .sp-participant-link { border:0;background:transparent;color:#dce5f2;padding:3px 0;text-align:left;font:inherit;cursor:pointer; }
-        .sp-standalone-app .sp-participant-link:not(:disabled):hover { color:var(--sa-cyan);text-decoration:underline; }
-        .sp-standalone-app .sp-participant-link:disabled { opacity:.65;cursor:default; }
-        .sp-standalone-app .sp-participant-link small { display:block;color:#9aa9bd;font-size:11px;margin-top:3px; }
-        /* Samostatny hrac – samostatny vizualny system bez zasahu do klubovej casti */
-        .sp-standalone-app {
-          --sa-bg:#080f1d; --sa-card:#111d30; --sa-card2:#17263d;
-          --sa-line:rgba(148,163,184,.16); --sa-accent:#a78bfa; --sa-cyan:#67e8f9;
-          background:radial-gradient(ellipse at 82% -10%,rgba(124,58,237,.22),transparent 38%),#080f1d;
-          color:#f8fafc; min-height:100vh;
-        }
-        .sp-standalone-app .sp-sidebar {background:rgba(8,15,29,.96);border-color:var(--sa-line);padding:26px 18px;}
-        .sp-standalone-app .sp-brand {border-color:var(--sa-line);padding-bottom:24px;}
-        .sp-standalone-app .sp-brand-mark {background:linear-gradient(135deg,#7c3aed,#2563eb);box-shadow:0 8px 28px #7c3aed55;color:white;font-weight:900;}
-        .sp-standalone-app .sp-brand strong {letter-spacing:.08em;font-size:15px;}
-        .sp-standalone-app .sp-brand strong span {color:#a78bfa;}
-        .sp-standalone-app .sp-brand small,.sp-standalone-app .sp-club span {color:#94a3b8;letter-spacing:.13em;font-size:9px;}
-        .sp-standalone-app .sp-club {margin:22px 4px;padding:14px;border:1px solid var(--sa-line);border-radius:14px;background:#111d30;}
-        .sp-standalone-app .sp-club strong {display:block;margin-top:6px;font-size:14px;color:#e2e8f0;}
-        .sp-standalone-app .sp-sidebar nav {gap:7px;}
-        .sp-standalone-app .sp-sidebar nav button {border:1px solid transparent;border-radius:12px;padding:13px 14px;color:#aebbd0;transition:.2s;}
-        .sp-standalone-app .sp-sidebar nav button.selected,.sp-standalone-app .sp-sidebar nav button:hover {background:linear-gradient(100deg,#6d28d933,#2563eb18);border-color:#8b5cf655;color:#fff;}
-        .sp-standalone-app .sp-sidebar-bottom {border-top:1px solid var(--sa-line);padding-top:18px;}
-        .sp-standalone-app .sp-sidebar-bottom button {border:0;background:transparent;color:#cbd5e1;padding:10px 8px;}
-        .sp-standalone-app .sp-main {min-width:0;flex:1;}
-        .sp-standalone-app .sp-topbar {height:66px;background:rgba(8,15,29,.72);border-bottom:1px solid var(--sa-line);backdrop-filter:blur(16px);padding:0 clamp(18px,4vw,54px);}
-        .sp-standalone-app .sp-topbar strong {letter-spacing:.12em;font-size:11px;color:#c4b5fd;}
-        .sp-standalone-app .sp-topbar span {font-size:12px;color:#94a3b8;}
-        .sp-standalone-app .sp-content {width:min(1120px,100%);margin:0 auto;padding:38px clamp(16px,4vw,52px) 64px;}
-        .sp-standalone-app .sp-page-title {margin-bottom:24px;}
-        .sp-standalone-app .sp-kicker {color:#a78bfa;font-size:10px;font-weight:800;letter-spacing:.16em;}
-        .sp-standalone-app .sp-page-title h1 {font-size:clamp(27px,4vw,38px);line-height:1.12;margin:9px 0;color:#fff;letter-spacing:-.04em;}
-        .sp-standalone-app .sp-page-title p,.sp-standalone-app .sp-panel p {color:#9eacc1;line-height:1.6;font-size:13px;}
-        .sp-standalone-app .sp-panel {background:linear-gradient(145deg,rgba(23,38,61,.96),rgba(15,27,45,.96));border:1px solid var(--sa-line);border-radius:20px;padding:24px;box-shadow:0 18px 48px rgba(0,0,0,.18);}
-        .sp-standalone-app .sp-panel h2 {font-size:20px;letter-spacing:-.025em;margin:8px 0 10px;color:#fff;}
-        .sp-standalone-app .sp-overview-grid {display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:14px;}
-        .sp-standalone-app .sp-overview-grid .sp-panel {min-height:160px;position:relative;overflow:hidden;}
-        .sp-standalone-app .sp-overview-grid .sp-panel:first-child {background:radial-gradient(circle at 100% 0%,#7c3aed44,transparent 48%),linear-gradient(145deg,#1c2b48,#111d30);}
-        .sp-standalone-app .sp-overview-grid .sp-panel h2 {font-size:26px;margin-top:14px;}
-        .sp-standalone-app .sp-overview-grid .sp-panel:not(:first-child) h2 {font-size:34px;color:#c4b5fd;}
-        .sp-standalone-app .sp-add-form {display:flex;gap:10px;flex-wrap:wrap;margin-top:22px;}
-        .sp-standalone-app .sp-add-form input {min-width:190px;flex:1;background:#0b1526;border:1px solid #334155;border-radius:12px;padding:14px 15px;color:#fff;outline:none;}
-        .sp-standalone-app .sp-add-form select {min-width:190px;flex:1;background:#0b1526;border:1px solid #334155;border-radius:12px;padding:14px 15px;color:#fff;outline:none;}
-        .sp-standalone-app .sp-add-form input:focus {border-color:#8b5cf6;box-shadow:0 0 0 3px #8b5cf622;}
-        .sp-standalone-app .sp-primary {border:0!important;border-radius:12px!important;background:linear-gradient(110deg,#7c3aed,#4f46e5)!important;color:#fff!important;font-weight:750;padding:13px 19px!important;box-shadow:0 8px 22px #6d28d933;}
-        .sp-standalone-app .sp-primary:disabled {opacity:.48;box-shadow:none;}
-        .sp-standalone-app .sp-tournament-list {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:16px;}
-        .sp-standalone-app .sp-tournament-card {background:#0c1728;border:1px solid var(--sa-line);border-radius:16px;padding:19px;min-width:0;transition:transform .2s,border-color .2s;}
-        .sp-standalone-app .sp-tournament-card:hover {transform:translateY(-2px);border-color:#8b5cf677;}
-        .sp-standalone-app .sp-tournament-card-top {display:flex;flex-direction:column;align-items:flex-start;gap:10px;}
-        .sp-standalone-app .sp-tournament-card-top strong {font-size:17px;color:#fff;}
-        .sp-standalone-app .sp-status {background:#7c3aed22;color:#c4b5fd;border:1px solid #8b5cf644;border-radius:30px;padding:5px 9px;font-size:10px;font-weight:750;}
-        .sp-standalone-app .sp-tournament-meta {display:flex;flex-wrap:wrap;gap:9px 14px;margin:16px 0;color:#aebbd0;font-size:12px;}
-        .sp-standalone-app .sp-tournament-meta span {display:flex;align-items:center;gap:6px;}
-        .sp-standalone-app .sp-tournament-card>p {font-size:12px;color:#94a3b8;margin:0 0 16px;}
-        .sp-standalone-app .sp-outline {border:1px solid #64748b66;border-radius:11px;background:#17263d;color:#e2e8f0;padding:10px 13px;font-weight:650;}
-        .sp-standalone-app .sp-registered-badge,.sp-standalone-app .sp-waiting-badge {display:inline-flex;border-radius:30px;padding:7px 11px;font-size:11px;font-weight:750;background:#064e3b55;color:#6ee7b7;border:1px solid #10b98155;}
-        .sp-standalone-app .sp-waiting-badge {background:#78350f55;color:#fcd34d;border-color:#f59e0b55;}
-        .sp-standalone-app .sp-list-row {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px 14px;padding:15px 0;border-bottom:1px solid var(--sa-line);align-items:center;}
-        .sp-standalone-app .sp-list-row strong {color:#e2e8f0;font-size:13px;}
-        .sp-standalone-app .sp-list-row span {color:#c4b5fd;font-weight:800;}
-        .sp-standalone-app .sp-list-row small {grid-column:1/-1;color:#94a3b8;font-size:11px;}
-        .sp-standalone-app .sp-empty {color:#94a3b8;background:#0b1526;border:1px dashed #47556988;border-radius:13px;padding:20px;text-align:center;font-size:13px;}
-        .sp-standalone-app .sp-notice {margin-bottom:18px;border:1px solid #8b5cf655;background:#7c3aed1c;color:#ddd6fe;padding:13px 16px;border-radius:12px;font-size:13px;}
-        @media(max-width:760px) {
-          .sp-standalone-app {display:block;padding-bottom:76px;}
-          .sp-standalone-app .sp-sidebar {position:fixed;z-index:50;left:0;right:0;bottom:0;top:auto;width:100%;min-height:0;height:72px;padding:7px 12px calc(7px + env(safe-area-inset-bottom));display:block;border-right:0;border-top:1px solid #64748b55;background:rgba(8,15,29,.97);backdrop-filter:blur(18px);}
-          .sp-standalone-app .sp-sidebar .sp-brand,.sp-standalone-app .sp-sidebar .sp-club,.sp-standalone-app .sp-sidebar-bottom {display:none;}
-          .sp-standalone-app .sp-sidebar nav {height:100%;display:grid;grid-template-columns:repeat(3,1fr);gap:5px;}
-          .sp-standalone-app .sp-sidebar nav button {display:flex;flex-direction:column;justify-content:center;align-items:center;gap:4px;padding:5px 2px;font-size:10px;border-radius:10px;}
-          .sp-standalone-app .sp-sidebar nav button svg {width:19px;height:19px;}
-          .sp-standalone-app .sp-topbar {height:54px;padding:0 17px;}
-          .sp-standalone-app .sp-topbar span {max-width:52%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;}
-          .sp-standalone-app .sp-content {padding:25px 14px 30px;}
-          .sp-standalone-app .sp-page-title {margin-bottom:18px;}
-          .sp-standalone-app .sp-page-title h1 {font-size:29px;}
-          .sp-standalone-app .sp-panel {padding:17px;border-radius:16px;}
-          .sp-standalone-app .sp-overview-grid {grid-template-columns:1fr 1fr;gap:10px;}
-          .sp-standalone-app .sp-overview-grid .sp-panel {min-height:135px;padding:15px;}
-          .sp-standalone-app .sp-overview-grid .sp-panel:first-child {grid-column:1/-1;min-height:145px;}
-          .sp-standalone-app .sp-overview-grid .sp-panel h2 {font-size:22px;}
-          .sp-standalone-app .sp-overview-grid .sp-panel:not(:first-child) h2 {font-size:30px;}
-          .sp-standalone-app .sp-tournament-list {grid-template-columns:1fr;gap:11px;}
-          .sp-standalone-app .sp-tournament-card {padding:16px;}
-          .sp-standalone-app .sp-tournament-card .sp-primary {width:100%;}
-          .sp-standalone-app .sp-add-form {flex-direction:column;}
-          .sp-standalone-app .sp-add-form input,.sp-standalone-app .sp-add-form button {width:100%;min-width:0;}
-          .sp-standalone-app #standalone-tournaments,.sp-standalone-app #standalone-matches {scroll-margin-top:15px;}
-        }
-
-        `}</style>
-      </div>
-    );
-  }
-
   const activePlayers = players.filter(p => p.active);
+
+  const clubCreationWorkspace = !club ? (
+    <div className="sp-panel" style={{ marginTop: 18 }}>
+      <div className="sp-structure-heading">
+        <div>
+          <h2>Založiť nový klub alebo občianske združenie</h2>
+          <p>Hráči sa vyberajú výhradne z centrálnej databázy Šípky Pro. Každý hráč musí pozvánku potvrdiť vo svojom účte.</p>
+        </div>
+      </div>
+
+      {!standalonePlayer ? (
+        <div className="sp-invite-notice">
+          Najskôr si vytvor vlastný hráčsky profil. Bez vlastného profilu nemôžeš založiť klub ani byť jeho zakladateľom.
+        </div>
+      ) : !clubCreationRequest ? (
+        <form className="sp-form-grid" onSubmit={createClubCreationRequest}>
+          <label>
+            Názov klubu / organizácie
+            <input
+              value={clubCreationName}
+              onChange={event => setClubCreationName(event.target.value)}
+              placeholder="Zadaj názov"
+              minLength={2}
+              required
+            />
+          </label>
+          <label>
+            Typ organizácie
+            <select value={clubCreationType} onChange={event => setClubCreationType(event.target.value)}>
+              <option value="team">Družstvo / klub</option>
+              <option value="civic_association">Občianske združenie</option>
+            </select>
+          </label>
+          <div style={{ gridColumn: '1 / -1' }}>
+            <button className="sp-primary" disabled={clubCreationBusy}>
+              {clubCreationBusy ? 'Vytváram žiadosť…' : 'Pokračovať – výber hráčov'}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <>
+          <div className="sp-invite-notice" style={{ marginBottom: 16 }}>
+            <strong>Rozpracovaná žiadosť: {clubCreationRequest.requested_name}</strong>
+            <p style={{ margin: '6px 0 0' }}>
+              {clubCreationRequest.submitted_at
+                ? 'Žiadosť už bola odoslaná asociácii a čaká na kontrolu.'
+                : 'Vyber minimálne 5 rôznych hráčov vrátane seba. Pozvánku musí každý hráč osobne potvrdiť.'}
+            </p>
+          </div>
+
+          {!clubCreationRequest.submitted_at && (
+            <>
+              <form className="sp-add-form" onSubmit={searchClubCreationPlayers}>
+                <input
+                  value={clubCreationSearch}
+                  onChange={event => setClubCreationSearch(event.target.value)}
+                  placeholder="Vyhľadaj hráča podľa mena alebo priezviska"
+                  minLength={2}
+                />
+                <button className="sp-outline" type="submit" disabled={clubCreationSearchBusy}>
+                  <Search size={16} />
+                  {clubCreationSearchBusy ? 'Hľadám…' : 'Vyhľadať hráčov'}
+                </button>
+              </form>
+
+              {clubCreationSearchResults.length > 0 && (
+                <div style={{ marginTop: 14 }}>
+                  <h3>Výsledky vyhľadávania</h3>
+                  {clubCreationSearchResults.map(player => {
+                    const alreadyInvited = clubCreationPlayers.some(row => row.player_id === player.id);
+                    const selected = clubCreationSelectedPlayers.some(item => item.id === player.id);
+                    return (
+                      <label className="sp-player-row" key={player.id} style={{ cursor: alreadyInvited ? 'default' : 'pointer' }}>
+                        <div className="sp-player-info">
+                          <strong>{player.name}</strong>
+                          {player.nickname && <small>{player.nickname}</small>}
+                          {player.id === standalonePlayer?.id && <small>Ty – zakladateľ</small>}
+                        </div>
+                        <div className="sp-player-actions">
+                          {alreadyInvited ? (
+                            <span className="sp-registered-badge">Už pozvaný</span>
+                          ) : (
+                            <input
+                              type="checkbox"
+                              checked={selected}
+                              onChange={() => toggleClubCreationPlayer(player)}
+                              aria-label={`Vybrať hráča ${player.name}`}
+                            />
+                          )}
+                        </div>
+                      </label>
+                    );
+                  })}
+                  <button
+                    className="sp-primary"
+                    style={{ marginTop: 12 }}
+                    disabled={clubCreationBusy || !clubCreationSelectedPlayers.length}
+                    onClick={inviteSelectedClubCreationPlayers}
+                  >
+                    {clubCreationBusy ? 'Odosielam pozvánky…' : `Odoslať pozvánky (${clubCreationSelectedPlayers.length})`}
+                  </button>
+                </div>
+              )}
+
+              <div style={{ marginTop: 22 }}>
+                <h3>Stav pozvaných hráčov</h3>
+                <p className="sp-empty-small">
+                  Potvrdených hráčov: {clubCreationPlayers.filter(row => row.status === 'accepted').length} / 5
+                </p>
+                {clubCreationPlayers.length ? clubCreationPlayers.map(row => {
+                  const player = row.player_id === standalonePlayer?.id
+                    ? standalonePlayer
+                    : clubCreationSearchResults.find(item => item.id === row.player_id);
+                  const statusLabel = row.status === 'accepted' ? 'Potvrdené' : row.status === 'rejected' ? 'Odmietnuté' : 'Čaká na potvrdenie';
+                  return (
+                    <div className="sp-list-row" key={row.id}>
+                      <strong>{player?.name || (row.player_id === standalonePlayer?.id ? 'Ty – zakladateľ' : 'Vybraný hráč')}</strong>
+                      <span>{statusLabel}</span>
+                    </div>
+                  );
+                }) : (
+                  <p className="sp-empty-small">Zatiaľ nebol pozvaný žiadny hráč. Nezabudni vybrať aj svoj vlastný profil.</p>
+                )}
+              </div>
+
+              <button
+                className="sp-primary"
+                style={{ marginTop: 18 }}
+                disabled={clubCreationBusy || clubCreationPlayers.filter(row => row.status === 'accepted').length < 5}
+                onClick={submitClubCreationRequest}
+              >
+                {clubCreationBusy ? 'Odosielam…' : 'Odoslať žiadosť asociácii'}
+              </button>
+            </>
+          )}
+        </>
+      )}
+
+      {myClubCreationInvitations.length > 0 && (
+        <div style={{ marginTop: 24 }}>
+          <h3>Pozvánky na založenie klubu</h3>
+          <p className="sp-empty-small">Každú pozvánku musíš potvrdiť alebo odmietnuť osobne.</p>
+          {myClubCreationInvitations.map(invitation => (
+            <div className="sp-list-row" key={invitation.id}>
+              <div className="sp-player-info">
+                <strong>Pozvánka na založenie klubu</strong>
+                <small>Čaká na tvoje rozhodnutie</small>
+              </div>
+              <div className="sp-player-actions">
+                <button
+                  className="sp-primary"
+                  disabled={clubCreationBusy}
+                  onClick={() => respondToClubCreationInvitation(invitation.id, true)}
+                >Potvrdiť</button>
+                <button
+                  className="sp-outline"
+                  disabled={clubCreationBusy}
+                  onClick={() => respondToClubCreationInvitation(invitation.id, false)}
+                >Odmietnuť</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  ) : null;
 
   if (tabletMode) {
     return (
@@ -2187,7 +2550,7 @@ function App() {
 
         <div className="sp-club">
           <span>AKTUÁLNY KLUB</span>
-          <strong>{club.name}</strong>
+          <strong>{club?.name || 'Sibírka'}</strong>
         </div>
 
         <nav>
@@ -2199,6 +2562,10 @@ function App() {
                 setPage(label);
                 setMobileMenu(false);
                 setSearch('');
+                if (label === 'Kluby') {
+                  if (isSuperAdmin) { loadPlatformClubs(); loadPlatformClubRequests(); }
+                  else if (!club) loadStandaloneMembershipData();
+                }
               }}
             >
               <Icon size={19} />
@@ -2216,6 +2583,12 @@ function App() {
       </aside>
 
       <main className="sp-main">
+        {isSuperAdmin && platformManagedClubId && club && (
+          <div className="sp-panel" style={{marginBottom:16,display:'flex',alignItems:'center',justifyContent:'space-between',gap:12}}>
+            <div><strong>Globálna správa SUPERADMINA</strong><p style={{margin:'4px 0 0'}}>Spravuješ klub {club.name} bez klubového členstva.</p></div>
+            <button className="sp-outline" onClick={returnToPlatformClubs}>Späť na všetky kluby</button>
+          </div>
+        )}
         <header className="sp-topbar">
           <button className="sp-menu" onClick={() => setMobileMenu(!mobileMenu)}>
             <Menu />
@@ -2223,7 +2596,7 @@ function App() {
 
           <div>
             <span>KLUB</span>
-            <strong>{club.name}</strong>
+            <strong>{club?.name || 'Sibírka'}</strong>
           </div>
 
           <div className="sp-user">
@@ -2289,7 +2662,7 @@ function App() {
                 <div>
                   <span className="sp-kicker">KLUBOVÁ EVIDENCIA</span>
                   <h1>Hráči</h1>
-                  <p>Správa hráčov klubu {club.name}.</p>
+                  <p>Správa hráčov klubu {club?.name || 'Sibírka'}.</p>
                 </div>
               </div>
 
@@ -2332,7 +2705,7 @@ function App() {
 
               <div className="sp-panel">
                 {filteredPlayers.map(p => (
-                  <div className="sp-player-row" key={p.id}>
+                  <div className="sp-player-row" key={p.id} onClick={() => openClubPlayerDetail(p)} role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openClubPlayerDetail(p); } }} style={{ cursor: 'pointer' }}>
                     <div className="sp-avatar">{p.name?.[0]?.toUpperCase()}</div>
                     <div className="sp-player-info">
                       <strong>{p.name}</strong>
@@ -2350,13 +2723,13 @@ function App() {
                           <button
                             className="sp-outline"
                             disabled={linkingPlayer === p.id}
-                            onClick={() => linkPlayerAccount(p)}
+                            onClick={e => { e.stopPropagation(); linkPlayerAccount(p); }}
                           >
                             <UserPlus size={14} />
                             {linkingPlayer === p.id ? 'Prepájam…' : 'Prepojiť účet'}
                           </button>
                         )}
-                        <button className="sp-icon-btn" onClick={() => togglePlayer(p)}>
+                        <button className="sp-icon-btn" onClick={e => { e.stopPropagation(); togglePlayer(p); }}>
                           {p.active ? 'Deaktivovať' : 'Aktivovať'}
                         </button>
                       </div>
@@ -2365,6 +2738,21 @@ function App() {
                 ))}
                 {!filteredPlayers.length && <p className="sp-empty">Nenašli sa žiadni hráči.</p>}
               </div>
+
+              {selectedPlayerDetail && (
+                <div className="sp-panel" style={{ marginTop: 20 }}>
+                  <div className="sp-page-title" style={{ marginBottom: 12 }}>
+                    <div><span className="sp-kicker">DETAIL HRÁČA</span><h2>{selectedPlayerDetail.name}</h2><p>{selectedPlayerDetail.nickname || 'Bez prezývky'}</p></div>
+                    <button className="sp-outline" onClick={() => { setSelectedPlayerDetail(null); setPlayerDetailMatches([]); }}>Zavrieť</button>
+                  </div>
+                  <h3>Vzájomné zápasy s tebou</h3>
+                  {playerDetailBusy ? <p className="sp-empty">Načítavam vzájomné zápasy…</p> : playerDetailMatches.length ? playerDetailMatches.map(match => {
+                    const mine = (players || []).find(item => item.user_id === session?.user?.id || item.auth_user_id === session?.user?.id) || standalonePlayer;
+                    const mineWon = mine && match.winner_id === mine.id;
+                    return <div className="sp-list-row" key={match.id}><div><strong>{match.tournaments?.name || 'Zápas'}</strong><small>{match.tournaments?.event_date ? new Date(match.tournaments.event_date).toLocaleDateString('sk-SK') : `Kolo ${match.round_number || '—'}`}</small></div><strong>{match.score1 ?? 0} : {match.score2 ?? 0}</strong><span>{mineWon ? 'Výhra' : match.winner_id ? 'Prehra' : 'Bez víťaza'}</span></div>;
+                  }) : <p className="sp-empty">Zatiaľ nemáte evidované žiadne spoločné ukončené zápasy.</p>}
+                </div>
+              )}
 
               {canManagePlayers && <div className="sp-panel" style={{marginTop:20}}>
                 <h2>Žiadosti o členstvo</h2>
@@ -2965,6 +3353,157 @@ function App() {
               role={role}
               userId={session.user.id}
             />
+          )}
+
+          {page === 'Kluby' && (
+            <>
+              <div className="sp-page-title">
+                <div>
+                  <span className="sp-kicker">ŠÍPKY PRO / PLATFORMa</span>
+                  <h1>Kluby</h1>
+                  <p>Prehľad klubov a správa klubového členstva.</p>
+                </div>
+              </div>
+
+              {isSuperAdmin ? (
+                <>
+                <div className="sp-panel">
+                  <div className="sp-structure-heading">
+                    <div>
+                      <h2>Správa klubov platformy</h2>
+                      <p>SUPERADMIN má prehľad o všetkých kluboch nezávisle od vlastného klubového členstva.</p>
+                    </div>
+                    <button className="sp-outline" onClick={loadPlatformClubs} disabled={platformClubsLoading}>
+                      {platformClubsLoading ? 'Načítavam…' : 'Obnoviť zoznam'}
+                    </button>
+                  </div>
+                  {platformClubsLoading ? (
+                    <p className="sp-empty">Načítavam kluby…</p>
+                  ) : platformClubs.length ? (
+                    platformClubs.map(item => (
+                      <div className="sp-player-row" key={item.id} style={{alignItems:'stretch', flexDirection:'column', gap:10}}>
+                        <div className="sp-player-info">
+                          <strong>{item.name}</strong>
+                          <small>Stav: {item.approval_status || 'neuvedený'}</small>
+                        </div>
+                        <div className="sp-player-actions" style={{width:'100%', display:'grid', gridTemplateColumns:'minmax(0, 1fr) minmax(0, 1fr)', gap:8}}>
+                          <button type="button" className="sp-primary" style={{width:'100%', minHeight:44, whiteSpace:'normal'}} onClick={() => openPlatformClub(item)}>Otvoriť správu klubu</button>
+                          <button type="button" className="sp-outline" style={{width:'100%', minHeight:44, whiteSpace:'normal'}} onClick={() => {
+                            setSelectedPlatformClubId(item.id);
+                            setPlatformClubEditName(item.name || '');
+                          }}>Upraviť názov</button>
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <p className="sp-empty">Zatiaľ sa nenašli žiadne kluby.</p>
+                  )}
+                  {selectedPlatformClubId && (
+                    <form className="sp-add-form" onSubmit={event => { event.preventDefault(); savePlatformClubName(); }}>
+                      <input
+                        value={platformClubEditName}
+                        onChange={event => setPlatformClubEditName(event.target.value)}
+                        placeholder="Nový názov klubu"
+                        aria-label="Nový názov klubu"
+                      />
+                      <button className="sp-primary" disabled={platformClubSaving}>
+                        {platformClubSaving ? 'Ukladám…' : 'Uložiť názov'}
+                      </button>
+                      <button type="button" className="sp-outline" onClick={() => {
+                        setSelectedPlatformClubId(null);
+                        setPlatformClubEditName('');
+                      }}>Zrušiť</button>
+                    </form>
+                  )}
+                </div>
+
+                <div className="sp-panel" style={{marginTop:20}}>
+                  <div className="sp-structure-heading">
+                    <div>
+                      <h2>Žiadosti o založenie klubu</h2>
+                      <p>Kontrola žiadostí a pozvaných hráčov pred schválením nového klubu.</p>
+                    </div>
+                    <button className="sp-outline" onClick={loadPlatformClubRequests} disabled={platformClubRequestsLoading}>
+                      {platformClubRequestsLoading ? 'Načítavam…' : 'Obnoviť žiadosti'}
+                    </button>
+                  </div>
+                  {platformClubRequestsLoading ? (
+                    <p className="sp-empty">Načítavam žiadosti…</p>
+                  ) : platformClubRequests.length ? (
+                    platformClubRequests.map(request => {
+                      const accepted = request.invitedPlayers.filter(player => player.status === 'accepted').length;
+                      const pending = request.invitedPlayers.filter(player => player.status === 'pending').length;
+                      const rejected = request.invitedPlayers.filter(player => player.status === 'rejected').length;
+                      return (
+                        <div className="sp-player-row" key={request.id} style={{alignItems:'flex-start'}}>
+                          <div className="sp-player-info" style={{minWidth:0}}>
+                            <strong>{request.requested_name}</strong>
+                            <small>Typ: {request.organization_type || 'neuvedený'} · Stav: {request.status}</small>
+                            <small>Vytvorená: {request.created_at ? new Date(request.created_at).toLocaleString('sk-SK') : 'neuvedené'}</small>
+                            <small>Hráči: {accepted} prijatých · {pending} čaká · {rejected} odmietnutých · spolu {request.invitedPlayers.length}</small>
+                            {request.review_note ? <small>Poznámka: {request.review_note}</small> : null}
+                          </div>
+                          <div className="sp-player-actions">
+                            <button className="sp-primary" disabled={platformRequestActionId === request.id} onClick={() => reviewPlatformClubRequest(request.id, true)}>
+                              {platformRequestActionId === request.id ? 'Spracúvam…' : 'Schváliť'}
+                            </button>
+                            <button className="sp-outline" disabled={platformRequestActionId === request.id} onClick={() => reviewPlatformClubRequest(request.id, false)}>
+                              Zamietnuť
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <p className="sp-empty">Momentálne nie sú žiadne čakajúce žiadosti o založenie klubu.</p>
+                  )}
+                  <label style={{display:'block',marginTop:16}}>Poznámka pri zamietnutí (nepovinná)</label>
+                  <input value={platformRequestNote} onChange={event => setPlatformRequestNote(event.target.value)} placeholder="Dôvod zamietnutia žiadosti" />
+                </div>
+                {!club && clubCreationWorkspace}
+                </>
+              ) : !club ? (
+                <>
+                <div className="sp-panel">
+                  <h2>Dostupné kluby</h2>
+                  <p>Vyber klub, do ktorého chceš požiadať o členstvo.</p>
+                  {availableClubs.length ? (
+                    <>
+                      <select value={selectedClubToJoin} onChange={event => setSelectedClubToJoin(event.target.value)}>
+                        <option value="">Vyber klub</option>
+                        {availableClubs.map(item => (
+                          <option key={item.id} value={item.id}>{item.name}</option>
+                        ))}
+                      </select>
+                      <button className="sp-primary" disabled={!selectedClubToJoin || membershipBusy} onClick={requestClubMembership}>
+                        {membershipBusy ? 'Odosielam…' : 'Požiadať o členstvo'}
+                      </button>
+                    </>
+                  ) : (
+                    <p className="sp-empty">Momentálne nie sú dostupné žiadne kluby.</p>
+                  )}
+                  {myMembershipRequests.length > 0 && (
+                    <>
+                      <h2 style={{marginTop:24}}>Moje žiadosti</h2>
+                      {myMembershipRequests.map(request => (
+                        <div className="sp-list-row" key={request.id}>
+                          <strong>{request.clubs?.name || 'Klub'}</strong>
+                          <span>{request.status}</span>
+                        </div>
+                      ))}
+                    </>
+                  )}
+                </div>
+                {clubCreationWorkspace}
+                </>
+              ) : (
+                <div className="sp-panel">
+                  <h2>Tvoje klubové členstvo</h2>
+                  <p>Aktuálne si členom klubu <strong>{club.name}</strong>.</p>
+                  <p>Správu ostatných klubov platformy vykonáva SUPERADMIN.</p>
+                </div>
+              )}
+            </>
           )}
 
           {page === 'Nastavenia' && (
