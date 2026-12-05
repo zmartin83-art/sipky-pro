@@ -1,0 +1,11 @@
+[functions.dispatch-worker]
+verify_jwt = false
+
+[functions.customer-fare-quote]
+verify_jwt = false
+
+[functions.dispatch-notification-worker]
+verify_jwt = false
+
+[functions.customer-web-push-worker]
+verify_jwt = false
