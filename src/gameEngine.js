@@ -29,7 +29,7 @@ export function scoreVisit(game, score, darts = 3, checkout = "single") {
   const target = next.players[next.currentPlayer];
   const remaining = target.remaining - value;
   const isDoubleOut = next.outMode === "double";
-  const validFinish = checkout === "double" || checkout === "bull";
+  const validFinish = next.outMode !== "double" || checkout === "double" || checkout === "bull";
   const bust = remaining < 0 || (isDoubleOut && remaining === 1) || (remaining === 0 && !validFinish);
   target.visits += 1;
   target.darts += dartCount;
